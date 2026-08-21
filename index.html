@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Basket Random</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #0b1020;
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+    touch-action: manipulation;
+  }
+  #wrap {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    padding: 8px;
+  }
+  #stage {
+    position: relative;
+    width: 100%; max-width: 960px;
+    aspect-ratio: 16 / 9;
+    box-shadow: 0 20px 60px rgba(0,0,0,.6), 0 0 0 4px #1b2540;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #101830;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  .overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; color: #fff;
+    background: radial-gradient(120% 120% at 50% 0%, rgba(30,45,90,.92), rgba(8,12,26,.96));
+    backdrop-filter: blur(2px);
+    gap: 14px; padding: 20px;
+  }
+  .overlay.hidden { display: none; }
+  .title {
+    font-size: clamp(30px, 8vw, 72px);
+    font-weight: 900; letter-spacing: 1px; line-height: .95;
+    text-transform: uppercase;
+    background: linear-gradient(180deg,#ffd84a,#ff8a00);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    text-shadow: 0 4px 0 rgba(0,0,0,.25);
+    filter: drop-shadow(0 6px 10px rgba(255,140,0,.25));
+  }
+  .sub { font-size: clamp(13px, 2.6vw, 17px); color: #b9c6ee; max-width: 560px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; justify-content: center; }
+  button.btn {
+    cursor: pointer; border: none; border-radius: 12px;
+    padding: 14px 26px; font-size: clamp(15px,3vw,20px); font-weight: 800;
+    color: #14203c; background: linear-gradient(180deg,#ffe15a,#ffb020);
+    box-shadow: 0 6px 0 #b57400, 0 10px 18px rgba(0,0,0,.35);
+    transition: transform .06s ease, box-shadow .06s ease;
+    font-family: inherit; text-transform: uppercase; letter-spacing: .5px;
+  }
+  button.btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #b57400, 0 6px 12px rgba(0,0,0,.35); }
+  button.btn.alt { color:#fff; background: linear-gradient(180deg,#4a7bff,#2a52d8); box-shadow: 0 6px 0 #1a2f8a, 0 10px 18px rgba(0,0,0,.35); }
+  button.btn.alt:active { box-shadow: 0 2px 0 #1a2f8a, 0 6px 12px rgba(0,0,0,.35); }
+  .controls { font-size: clamp(12px,2.4vw,15px); color:#9fb0e0; line-height:1.7; }
+  .key { display:inline-block; min-width:26px; padding:2px 8px; margin:0 2px; border-radius:6px;
+    background:#2b3a63; border:1px solid #40548c; color:#fff; font-weight:700; box-shadow:0 2px 0 #1a2544; }
+  .winner { font-size: clamp(26px,7vw,56px); font-weight:900; }
+  .tag { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:800; letter-spacing:.5px; }
+
+  /* Mobile touch buttons */
+  #touch { position:absolute; inset:0; display:none; pointer-events:none; }
+  #touch .pad {
+    position:absolute; bottom:0; top:0; width:50%;
+    display:flex; align-items:flex-end; justify-content:center; padding-bottom:14px;
+    pointer-events:auto;
+  }
+  #touch .pad .lbl {
+    width:74px; height:74px; border-radius:50%;
+    display:flex;align-items:center;justify-content:center;
+    font-weight:900; font-size:26px; color:#fff;
+    background:rgba(255,255,255,.14); border:2px solid rgba(255,255,255,.35);
+    backdrop-filter: blur(2px);
+  }
+  #touch .pad.left  { left:0; }
+  #touch .pad.right { right:0; }
+  #touch .pad.left  .lbl { background:rgba(90,140,255,.28); border-color:#7ba0ff; }
+  #touch .pad.right .lbl { background:rgba(255,110,110,.28); border-color:#ff9090; }
+  body.touch #touch { display:block; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="game" width="960" height="540"></canvas>
+
+    <!-- Touch controls -->
+    <div id="touch">
+      <div class="pad left"  data-player="0"><div class="lbl">▲</div></div>
+      <div class="pad right" data-player="1"><div class="lbl">▲</div></div>
+    </div>
+
+    <!-- Start menu -->
+    <div class="overlay" id="menu">
+      <div class="title">Basket<br>Random</div>
+      <div class="sub">Springe und triff den Ball in den <b>gegnerischen</b> Korb. Jede Runde ändern sich Feld, Körbe und Ball – total zufällig!</div>
+      <div class="row">
+        <button class="btn" id="btn1p">1 Spieler <span style="opacity:.7">(vs CPU)</span></button>
+        <button class="btn alt" id="btn2p">2 Spieler</button>
+      </div>
+      <div class="controls">
+        Blau: <span class="key">W</span> springen &nbsp;•&nbsp; Rot: <span class="key">↑</span> springen<br>
+        <span style="opacity:.7">Auf dem Handy: linke / rechte Bildschirmhälfte antippen</span>
+      </div>
+      <div class="sub" style="opacity:.65">Erster mit <b id="targetLbl">5</b> Punkten gewinnt.</div>
+    </div>
+
+    <!-- Game over -->
+    <div class="overlay hidden" id="over">
+      <div class="winner" id="winTxt">Blau gewinnt!</div>
+      <div class="sub" id="scoreTxt">5 : 3</div>
+      <div class="row">
+        <button class="btn" id="btnAgain">Nochmal</button>
+        <button class="btn alt" id="btnMenu">Menü</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function () {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const W = 960, H = 540;
+
+  // ---- World geometry ----
+  const FLOOR_Y = 476;
+  const WALL_L = 26, WALL_R = W - 26, CEIL_Y = 26;
+  const GRAV = 1750;
+
+  // ---- Game state ----
+  const State = { MENU: 0, PLAY: 1, SCORED: 2, OVER: 3 };
+  let state = State.MENU;
+  let mode = "1p";             // "1p" or "2p"
+  const TARGET = 5;
+  document.getElementById("targetLbl").textContent = TARGET;
+
+  const score = [0, 0];        // [blue(left), red(right)]
+  let scoredTimer = 0;
+  let scoredBy = -1;
+  let flashTimer = 0;
+  let shakeT = 0;
+
+  // ---------------------------------------------------------------
+  // Utility
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  // ---------------------------------------------------------------
+  // Hoops. Each round we randomize their height & the player positions.
+  // A hoop scores for the OPPONENT (ball into left hoop => right player point).
+  const hoops = {
+    left:  { x: WALL_L, rimY: 210, rimW: 74, netH: 42 },
+    right: { x: WALL_R, rimY: 210, rimW: 74, netH: 42 },
+  };
+
+  function rimEnds(h, side) {
+    // returns {inX (opening/inner end), outX (at wall), y}
+    if (side === "left")  return { outX: h.x, inX: h.x + h.rimW, y: h.rimY };
+    else                  return { outX: h.x, inX: h.x - h.rimW, y: h.rimY };
+  }
+
+  // ---------------------------------------------------------------
+  // Ball
+  const ball = {
+    x: W/2, y: 120, vx: 0, vy: 0, r: 18,
+    rest: 0.62, spin: 0, hue: 28,
+  };
+
+  function resetBall(dir) {
+    ball.x = W/2 + rand(-30,30);
+    ball.y = 130;
+    ball.vx = rand(-40,40);
+    ball.vy = 0;
+    ball.spin = 0;
+    // random ball size each round for variety
+    ball.r = rand(15, 22);
+    ball.rest = rand(0.55, 0.72);
+    ball.hue = Math.random() < 0.25 ? rand(0,360) : 28;
+  }
+
+  // ---------------------------------------------------------------
+  // Players
+  function makePlayer(side) {
+    return {
+      side,
+      dir: side === "left" ? 1 : -1,
+      color: side === "left" ? "#3f7bff" : "#ff5a5a",
+      dark:  side === "left" ? "#254bb0" : "#b02f2f",
+      hipX: side === "left" ? 300 : 660,
+      groundY: FLOOR_Y - 92,
+      y: FLOOR_Y - 92,
+      vy: 0,
+      onGround: true,
+      kickT: 1,           // 0..1 animation, 1 = idle finished
+      kicking: false,
+      bodyLen: 62,
+      legLen: 60,
+      armLen: 52,
+      headR: 17,
+      // per-round personality
+      squat: 0,
+      circles: [],
+      prev: [],
+      cpuCooldown: 0,
+    };
+  }
+  const players = [makePlayer("left"), makePlayer("right")];
+
+  function jump(p) {
+    if (p.onGround) {
+      p.vy = -720;
+      p.onGround = false;
+      p.kickT = 0;
+      p.kicking = true;
+    }
+  }
+
+  // Compute the collision circles + limb points for a player at its current state.
+  function computeCircles(p) {
+    const swing = Math.sin(clamp(p.kickT, 0, 1) * Math.PI); // 0->1->0
+    const jumpBoost = clamp((p.groundY - p.y) / 160, 0, 1);
+    const hipX = p.hipX;
+    const hipY = p.y;
+    const d = p.dir;
+
+    // local helper: local forward = +x*d
+    const L = (lx, ly) => ({ x: hipX + d * lx, y: hipY + ly });
+
+    const head   = L(0, -p.bodyLen);
+    const chest  = L(0, -p.bodyLen * 0.5);
+    const hip    = L(0, 4);
+
+    // kicking leg (forward): swings from down-forward up to forward/up
+    const legA = lerp(1.15, -0.45, swing);   // radians from +x axis (y down)
+    const foot = L(Math.cos(legA) * p.legLen, Math.sin(legA) * p.legLen);
+
+    // planted/back leg
+    const backA = lerp(2.0, 1.7, swing);
+    const backFoot = L(Math.cos(backA) * p.legLen, Math.sin(backA) * p.legLen);
+
+    // arm reaches up-forward, thrusts on kick
+    const armA = lerp(-1.15, -1.55, swing);
+    const shoulder = L(0, -p.bodyLen * 0.75);
+    const hand = { x: shoulder.x + d * Math.cos(armA) * p.armLen,
+                   y: shoulder.y + Math.sin(armA) * p.armLen };
+
+    p.circles = [
+      { x: head.x,  y: head.y,  r: p.headR, k: "head" },
+      { x: chest.x, y: chest.y, r: 18, k: "body" },
+      { x: hip.x,   y: hip.y,   r: 15, k: "body" },
+      { x: foot.x,  y: foot.y,  r: 13, k: "foot" },
+      { x: hand.x,  y: hand.y,  r: 11, k: "hand" },
+      { x: backFoot.x, y: backFoot.y, r: 12, k: "foot" },
+    ];
+    p._draw = { head, chest, hip, foot, backFoot, hand, shoulder, jumpBoost };
+  }
+
+  function updatePlayer(p, dt, sub) {
+    // vertical physics
+    p.vy += GRAV * dt;
+    p.y += p.vy * dt;
+    if (p.y >= p.groundY) {
+      p.y = p.groundY; p.vy = 0; p.onGround = true;
+    }
+    // kick animation
+    if (p.kicking) {
+      p.kickT += dt / 0.34;
+      if (p.kickT >= 1) { p.kickT = 1; p.kicking = false; }
+    }
+    // store previous circle positions for velocity
+    p.prev = p.circles.map(c => ({ x: c.x, y: c.y }));
+    computeCircles(p);
+    // derive velocities
+    if (p.prev.length === p.circles.length) {
+      for (let i = 0; i < p.circles.length; i++) {
+        p.circles[i].vx = (p.circles[i].x - p.prev[i].x) / dt;
+        p.circles[i].vy = (p.circles[i].y - p.prev[i].y) / dt;
+      }
+    } else {
+      p.circles.forEach(c => { c.vx = 0; c.vy = 0; });
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Physics: ball vs static world + player circles
+  function ballVsCircle(c) {
+    const dx = ball.x - c.x, dy = ball.y - c.y;
+    const minD = ball.r + c.r;
+    let dist = Math.hypot(dx, dy);
+    if (dist >= minD) return;
+    if (dist < 0.0001) dist = 0.0001;
+    const nx = dx / dist, ny = dy / dist;
+    const pen = minD - dist;
+    ball.x += nx * pen; ball.y += ny * pen;
+
+    const cvx = c.vx || 0, cvy = c.vy || 0;
+    const rvx = ball.vx - cvx, rvy = ball.vy - cvy;
+    const vn = rvx * nx + rvy * ny;
+    if (vn < 0) {
+      const e = c.k === "foot" || c.k === "hand" ? 1.05 : 0.85;
+      const j = -(1 + e) * vn;
+      ball.vx += j * nx;
+      ball.vy += j * ny;
+      // tangential -> spin
+      ball.spin = (rvx * -ny + rvy * nx) * 0.01;
+    }
+    // extra kick punch: moving limbs add energy
+    const cs = Math.hypot(cvx, cvy);
+    if ((c.k === "foot" || c.k === "hand") && cs > 250) {
+      ball.vx += cvx * 0.28;
+      ball.vy += cvy * 0.28;
+    }
+  }
+
+  function ballVsWorld() {
+    // floor
+    if (ball.y + ball.r > FLOOR_Y) {
+      ball.y = FLOOR_Y - ball.r;
+      if (ball.vy > 0) ball.vy = -ball.vy * ball.rest;
+      ball.vx *= 0.985;
+      if (Math.abs(ball.vy) < 30) ball.vy = 0;
+    }
+    // ceiling
+    if (ball.y - ball.r < CEIL_Y) { ball.y = CEIL_Y + ball.r; if (ball.vy < 0) ball.vy = -ball.vy * 0.6; }
+    // walls
+    if (ball.x - ball.r < WALL_L) { ball.x = WALL_L + ball.r; if (ball.vx < 0) ball.vx = -ball.vx * 0.7; }
+    if (ball.x + ball.r > WALL_R) { ball.x = WALL_R - ball.r; if (ball.vx > 0) ball.vx = -ball.vx * 0.7; }
+
+    // hoops: rim ends (bounce) + backboard
+    for (const side of ["left", "right"]) {
+      const h = hoops[side];
+      const e = rimEnds(h, side);
+      // inner rim end circle
+      ballVsCircle({ x: e.inX, y: e.y, r: 6, vx: 0, vy: 0, k: "rim" });
+      // backboard (vertical line at wall, above & around rim)
+      const bx = e.outX;
+      const byTop = e.y - 96, byBot = e.y + 4;
+      if (ball.y > byTop && ball.y < byBot) {
+        if (side === "left" && ball.x - ball.r < bx + 6) {
+          ball.x = bx + 6 + ball.r; if (ball.vx < 0) ball.vx = -ball.vx * 0.5;
+        }
+        if (side === "right" && ball.x + ball.r > bx - 6) {
+          ball.x = bx - 6 - ball.r; if (ball.vx > 0) ball.vx = -ball.vx * 0.5;
+        }
+      }
+    }
+  }
+
+  // score detection: ball passes downward through rim opening
+  let ballPrevY = ball.y;
+  function checkScore() {
+    for (const side of ["left", "right"]) {
+      const h = hoops[side];
+      const e = rimEnds(h, side);
+      const loX = Math.min(e.outX, e.inX) + 4;
+      const hiX = Math.max(e.outX, e.inX) - 4;
+      const crossed = ballPrevY <= e.y && ball.y > e.y;
+      if (crossed && ball.vy > 0 && ball.x > loX && ball.x < hiX) {
+        // left hoop => point for RIGHT player (index1); right hoop => left player
+        const scorer = side === "left" ? 1 : 0;
+        onScore(scorer);
+        return;
+      }
+    }
+    ballPrevY = ball.y;
+  }
+
+  function onScore(scorer) {
+    score[scorer]++;
+    scoredBy = scorer;
+    state = State.SCORED;
+    scoredTimer = 1.1;
+    flashTimer = 0.5;
+    shakeT = 0.35;
+    if (score[scorer] >= TARGET) {
+      // let the flash show, then game over
+      scoredTimer = 1.3;
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Round / match setup
+  function randomizeRound() {
+    // hoop heights
+    const ry = rand(175, 250);
+    hoops.left.rimY  = ry + rand(-18, 18);
+    hoops.right.rimY = ry + rand(-18, 18);
+    const rw = rand(66, 84);
+    hoops.left.rimW = rw; hoops.right.rimW = rw;
+
+    // player positions & body variety
+    players[0].hipX = rand(250, 340);
+    players[1].hipX = rand(W - 340, W - 250);
+    for (const p of players) {
+      p.legLen = rand(52, 68);
+      p.armLen = rand(46, 58);
+      p.bodyLen = rand(56, 70);
+      p.groundY = FLOOR_Y - (p.bodyLen * 0.5 + 30);
+      p.y = p.groundY; p.vy = 0; p.onGround = true;
+      p.kickT = 1; p.kicking = false;
+      p.prev = [];
+      computeCircles(p);
+    }
+    resetBall();
+    ballPrevY = ball.y;
+  }
+
+  function startMatch(m) {
+    mode = m;
+    score[0] = 0; score[1] = 0;
+    randomizeRound();
+    state = State.PLAY;
+    document.getElementById("menu").classList.add("hidden");
+    document.getElementById("over").classList.add("hidden");
+  }
+
+  function nextRound() {
+    randomizeRound();
+    state = State.PLAY;
+  }
+
+  function endMatch() {
+    state = State.OVER;
+    const blueWon = score[0] > score[1];
+    document.getElementById("winTxt").innerHTML =
+      blueWon ? '<span style="color:#5a8bff">Blau</span> gewinnt!'
+              : '<span style="color:#ff6b6b">Rot</span> gewinnt!';
+    document.getElementById("scoreTxt").textContent = score[0] + " : " + score[1];
+    document.getElementById("over").classList.remove("hidden");
+  }
+
+  // ---------------------------------------------------------------
+  // CPU
+  function cpuThink(dt) {
+    const p = players[1];
+    p.cpuCooldown -= dt;
+    // target: get ball to the LEFT hoop (its scoring hoop is left)
+    const onMySide = ball.x > W * 0.42;
+    const ballComing = ball.x > p.hipX - 140 && ball.x < p.hipX + 180;
+    const reachable = ball.y > 120 && ball.y < FLOOR_Y - 20;
+    if (p.onGround && p.cpuCooldown <= 0 && reachable) {
+      // jump when ball is above/near the player to bat it toward left
+      const near = Math.abs(ball.x - p.hipX) < 150;
+      const above = ball.y < p.y + 40 && ball.y > p.y - 190;
+      if ((onMySide && near && above) || (ballComing && ball.x > p.hipX - 40 && above)) {
+        if (Math.random() < 0.85) jump(p);
+        p.cpuCooldown = rand(0.18, 0.4);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Main update
+  function update(dt) {
+    if (state === State.PLAY) {
+      if (mode === "1p") cpuThink(dt);
+
+      const steps = 4;
+      const sdt = dt / steps;
+      for (let s = 0; s < steps; s++) {
+        updatePlayer(players[0], sdt, s);
+        updatePlayer(players[1], sdt, s);
+
+        // ball
+        ball.vy += GRAV * sdt;
+        ball.x += ball.vx * sdt;
+        ball.y += ball.vy * sdt;
+        ball.spin += ball.vx * 0.0008;
+
+        for (const p of players)
+          for (const c of p.circles) ballVsCircle(c);
+
+        ballVsWorld();
+        checkScore();
+        if (state !== State.PLAY) break;
+      }
+      // damping
+      ball.vx *= (1 - 0.02 * dt);
+    }
+    else if (state === State.SCORED) {
+      // keep players & ball settling but frozen-ish
+      const steps = 2, sdt = dt / steps;
+      for (let s = 0; s < steps; s++) {
+        updatePlayer(players[0], sdt, s);
+        updatePlayer(players[1], sdt, s);
+        ball.vy += GRAV * sdt;
+        ball.x += ball.vx * sdt; ball.y += ball.vy * sdt;
+        for (const p of players) for (const c of p.circles) ballVsCircle(c);
+        ballVsWorld();
+      }
+      scoredTimer -= dt;
+      if (scoredTimer <= 0) {
+        if (score[scoredBy] >= TARGET) endMatch();
+        else nextRound();
+      }
+    }
+    if (flashTimer > 0) flashTimer -= dt;
+    if (shakeT > 0) shakeT -= dt;
+  }
+
+  // ---------------------------------------------------------------
+  // Rendering
+  function draw() {
+    ctx.save();
+    // screen shake
+    if (shakeT > 0) {
+      const m = shakeT * 18;
+      ctx.translate(rand(-m, m), rand(-m, m));
+    }
+
+    drawBackground();
+    drawHoop("left");
+    drawHoop("right");
+    drawPlayer(players[0]);
+    drawPlayer(players[1]);
+    drawBall();
+    drawHoopNetFront("left");
+    drawHoopNetFront("right");
+    ctx.restore();
+
+    drawScoreboard();
+
+    if (flashTimer > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${flashTimer * 0.6})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    if (state === State.SCORED) drawScoredText();
+  }
+
+  function drawBackground() {
+    // wall gradient
+    const g = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
+    g.addColorStop(0, "#2a3d73");
+    g.addColorStop(1, "#1a2749");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, FLOOR_Y);
+
+    // crowd dots
+    ctx.save();
+    for (let y = 60; y < 200; y += 26) {
+      for (let x = 40; x < W - 20; x += 22) {
+        const hue = ((x * 13 + y * 7) % 360);
+        ctx.fillStyle = `hsla(${hue},50%,55%,0.35)`;
+        ctx.beginPath();
+        ctx.arc(x + (y % 52 === 0 ? 10 : 0), y, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // court back band
+    ctx.fillStyle = "rgba(0,0,0,.18)";
+    ctx.fillRect(0, FLOOR_Y - 26, W, 26);
+
+    // floor
+    const fg = ctx.createLinearGradient(0, FLOOR_Y, 0, H);
+    fg.addColorStop(0, "#c98a3c");
+    fg.addColorStop(1, "#9c6626");
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, FLOOR_Y, W, H - FLOOR_Y);
+    // floor lines
+    ctx.strokeStyle = "rgba(255,255,255,.18)";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(W/2, FLOOR_Y); ctx.lineTo(W/2, H); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,.12)";
+    ctx.lineWidth = 2;
+    for (let i = 1; i < 6; i++) {
+      const x = i / 6 * W;
+      ctx.beginPath(); ctx.moveTo(x, FLOOR_Y + 6); ctx.lineTo(x, H); ctx.stroke();
+    }
+
+    // side walls
+    ctx.fillStyle = "#141d38";
+    ctx.fillRect(0, 0, WALL_L, FLOOR_Y);
+    ctx.fillRect(WALL_R, 0, W - WALL_R, FLOOR_Y);
+  }
+
+  function drawHoop(side) {
+    const h = hoops[side];
+    const e = rimEnds(h, side);
+    // backboard
+    ctx.save();
+    const bx = e.outX;
+    ctx.fillStyle = "rgba(255,255,255,.9)";
+    const bw = 10, bh = 92;
+    if (side === "left") ctx.fillRect(bx - 2, e.y - bh + 30, bw, bh);
+    else ctx.fillRect(bx - bw + 2, e.y - bh + 30, bw, bh);
+    // board square
+    ctx.strokeStyle = "#ff5a3c"; ctx.lineWidth = 3;
+    ctx.strokeRect(side === "left" ? bx + 10 : bx - 34, e.y - 40, 24, 24);
+    ctx.restore();
+
+    // rim
+    ctx.strokeStyle = "#ff7a1a"; ctx.lineWidth = 6; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(e.outX, e.y); ctx.lineTo(e.inX, e.y); ctx.stroke();
+  }
+
+  // net drawn in front of ball so ball appears to drop through
+  function drawHoopNetFront(side) {
+    const h = hoops[side];
+    const e = rimEnds(h, side);
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,.55)";
+    ctx.lineWidth = 1.4;
+    const segs = 7;
+    const topL = e.outX, topR = e.inX;
+    const netH = h.netH;
+    const shrink = 0.34;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const tx = lerp(topL, topR, t);
+      const bx = lerp(lerp(topL, topR, shrink), lerp(topL, topR, 1 - shrink), t);
+      ctx.beginPath(); ctx.moveTo(tx, e.y); ctx.lineTo(bx, e.y + netH); ctx.stroke();
+    }
+    // horizontal weave
+    for (let r = 1; r <= 3; r++) {
+      const yy = e.y + netH * (r / 3);
+      const s = shrink * (r / 3);
+      ctx.beginPath();
+      ctx.moveTo(lerp(topL, topR, s), yy);
+      ctx.lineTo(lerp(topL, topR, 1 - s), yy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawPlayer(p) {
+    const d = p._draw;
+    if (!d) return;
+    const { head, chest, hip, foot, backFoot, hand, shoulder } = d;
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // shadow
+    ctx.fillStyle = "rgba(0,0,0,.22)";
+    ctx.beginPath();
+    ctx.ellipse(p.hipX, FLOOR_Y - 4, 34, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // legs
+    ctx.strokeStyle = p.dark; ctx.lineWidth = 13;
+    ctx.beginPath(); ctx.moveTo(hip.x, hip.y); ctx.lineTo(backFoot.x, backFoot.y); ctx.stroke();
+    ctx.strokeStyle = p.color; ctx.lineWidth = 13;
+    ctx.beginPath(); ctx.moveTo(hip.x, hip.y); ctx.lineTo(foot.x, foot.y); ctx.stroke();
+
+    // shoes
+    ctx.fillStyle = "#20242e";
+    for (const f of [foot, backFoot]) {
+      ctx.beginPath(); ctx.ellipse(f.x + p.dir * 4, f.y + 3, 12, 7, 0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // torso
+    ctx.strokeStyle = p.color; ctx.lineWidth = 24;
+    ctx.beginPath(); ctx.moveTo(hip.x, hip.y); ctx.lineTo(shoulder.x, shoulder.y); ctx.stroke();
+
+    // arm
+    ctx.strokeStyle = p.dark; ctx.lineWidth = 11;
+    ctx.beginPath(); ctx.moveTo(shoulder.x, shoulder.y); ctx.lineTo(hand.x, hand.y); ctx.stroke();
+    // hand
+    ctx.fillStyle = "#ffd9a8";
+    ctx.beginPath(); ctx.arc(hand.x, hand.y, 8, 0, Math.PI * 2); ctx.fill();
+
+    // head
+    ctx.fillStyle = "#ffd9a8";
+    ctx.beginPath(); ctx.arc(head.x, head.y, p.headR, 0, Math.PI * 2); ctx.fill();
+    // hair/band
+    ctx.fillStyle = p.dark;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, p.headR, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+    // eye
+    ctx.fillStyle = "#20242e";
+    ctx.beginPath(); ctx.arc(head.x + p.dir * 7, head.y + 1, 2.4, 0, Math.PI * 2); ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawBall() {
+    ctx.save();
+    ctx.translate(ball.x, ball.y);
+    ctx.rotate(ball.spin);
+    const r = ball.r;
+    const grd = ctx.createRadialGradient(-r*0.3, -r*0.3, r*0.2, 0, 0, r);
+    grd.addColorStop(0, `hsl(${ball.hue},90%,62%)`);
+    grd.addColorStop(1, `hsl(${ball.hue},85%,45%)`);
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+    // seams
+    ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-r*1.1, 0, r*0.9, -0.9, 0.9); ctx.stroke();
+    ctx.beginPath(); ctx.arc(r*1.1, 0, r*0.9, Math.PI-0.9, Math.PI+0.9); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawScoreboard() {
+    ctx.save();
+    const bw = 220, bh = 52, bx = W/2 - bw/2, by = 12;
+    ctx.fillStyle = "rgba(8,12,26,.82)";
+    roundRect(bx, by, bw, bh, 12); ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,.15)"; ctx.lineWidth = 2; ctx.stroke();
+
+    ctx.fillStyle = "#3f7bff";
+    roundRect(bx + 8, by + 8, 52, bh - 16, 8); ctx.fill();
+    ctx.fillStyle = "#ff5a5a";
+    roundRect(bx + bw - 60, by + 8, 52, bh - 16, 8); ctx.fill();
+
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "900 30px 'Trebuchet MS', sans-serif";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(score[0], bx + 34, by + bh/2 + 1);
+    ctx.fillText(score[1], bx + bw - 34, by + bh/2 + 1);
+    ctx.font = "800 15px 'Trebuchet MS', sans-serif";
+    ctx.fillStyle = "#aab6dd";
+    ctx.fillText("BIS " + TARGET, W/2, by + bh/2 + 1);
+    ctx.restore();
+  }
+
+  function drawScoredText() {
+    ctx.save();
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "900 64px 'Trebuchet MS', sans-serif";
+    const t = 1 - clamp(scoredTimer / 1.1, 0, 1);
+    const y = lerp(H*0.32, H*0.28, Math.min(1, t*3));
+    ctx.fillStyle = scoredBy === 0 ? "#5a8bff" : "#ff6b6b";
+    ctx.shadowColor = "rgba(0,0,0,.5)"; ctx.shadowBlur = 12;
+    ctx.fillText("KORB!", W/2, y);
+    ctx.restore();
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  // ---------------------------------------------------------------
+  // Input
+  const keyDown = {};
+  window.addEventListener("keydown", (ev) => {
+    const k = ev.key.toLowerCase();
+    if (k === "w" || k === "arrowup" || k === " ") ev.preventDefault();
+    if (state !== State.PLAY) return;
+    if (k === "w" && !keyDown.w) { keyDown.w = true; jump(players[0]); }
+    if ((k === "arrowup") && !keyDown.up) {
+      keyDown.up = true;
+      jump(players[mode === "1p" ? 0 : 1]);
+    }
+    if (mode === "1p" && k === " " && !keyDown.sp) { keyDown.sp = true; jump(players[0]); }
+  });
+  window.addEventListener("keyup", (ev) => {
+    const k = ev.key.toLowerCase();
+    if (k === "w") keyDown.w = false;
+    if (k === "arrowup") keyDown.up = false;
+    if (k === " ") keyDown.sp = false;
+  });
+
+  // touch
+  if ("ontouchstart" in window || navigator.maxTouchPoints > 0) {
+    document.body.classList.add("touch");
+  }
+  document.querySelectorAll("#touch .pad").forEach(pad => {
+    const idx = parseInt(pad.dataset.player, 10);
+    pad.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      if (state !== State.PLAY) return;
+      const target = mode === "1p" ? 0 : idx;
+      jump(players[target]);
+    }, { passive: false });
+    pad.addEventListener("mousedown", (e) => {
+      if (state !== State.PLAY) return;
+      const target = mode === "1p" ? 0 : idx;
+      jump(players[target]);
+    });
+  });
+
+  // menu buttons
+  document.getElementById("btn1p").onclick = () => startMatch("1p");
+  document.getElementById("btn2p").onclick = () => startMatch("2p");
+  document.getElementById("btnAgain").onclick = () => startMatch(mode);
+  document.getElementById("btnMenu").onclick = () => {
+    state = State.MENU;
+    document.getElementById("over").classList.add("hidden");
+    document.getElementById("menu").classList.remove("hidden");
+  };
+
+  // ---------------------------------------------------------------
+  // Loop
+  let last = performance.now();
+  function frame(now) {
+    let dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.05) dt = 0.05; // clamp big gaps
+    if (state === State.PLAY || state === State.SCORED) update(dt);
+    // idle animation for menu players
+    if (state === State.MENU || state === State.OVER) {
+      computeCircles(players[0]); computeCircles(players[1]);
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // init idle scene
+  randomizeRound();
+  state = State.MENU;
+  requestAnimationFrame(frame);
+
+  // lightweight debug hook (harmless; used for automated smoke tests)
+  window.__bt = {
+    get state() { return state; },
+    score, ball, hoops, players,
+    dropInto(side) {
+      const e = rimEnds(hoops[side], side);
+      ball.x = (e.outX + e.inX) / 2; ball.y = e.y - 20; ball.vx = 0; ball.vy = 60;
+      ballPrevY = ball.y - 5;
+    },
+  };
+})();
+</script>
+</body>
+</html>
