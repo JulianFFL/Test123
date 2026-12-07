@@ -1,0 +1,401 @@
+"""KI-Slicer: Weboberflaeche starten mit  python app.py  und dann http://localhost:8765 oeffnen."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+
+from kislicer import analysis as A
+from kislicer import config as C
+from kislicer import gcode as G
+from kislicer import planner as P
+from kislicer import slicer as S
+from kislicer import cloud as CL
+from kislicer import output as O
+
+ROOT = C.ROOT
+JOBS = C.DATA / "jobs"
+JOBS.mkdir(exist_ok=True)
+cfg = C.load()
+app = FastAPI(title="KI-Slicer")
+
+
+def _cleanup_jobs(days=14):
+    """Alte Auftraege loeschen (G-Codes werden schnell gross)."""
+    limit = time.time() - days * 86400
+    for d in JOBS.iterdir():
+        try:
+            if d.is_dir() and d.stat().st_mtime < limit:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
+_cleanup_jobs()
+
+
+def job_dir(job_id: str) -> Path:
+    if not job_id.isalnum():
+        raise HTTPException(400, "ungueltige Job-ID")
+    d = JOBS / job_id
+    if not d.is_dir():
+        raise HTTPException(404, "Job nicht gefunden")
+    return d
+
+
+def base_process(printer: str) -> dict:
+    return json.loads((S.PROFILES / printer / "process.json").read_text(encoding="utf-8"))
+
+
+@app.get("/")
+def index():
+    return FileResponse(ROOT / "static" / "index.html")
+
+
+@app.get("/api/info")
+def info():
+    printers = {}
+    for k, v in cfg["printers"].items():
+        printers[k] = {"name": v["name"], "filaments": list(S.filaments(k).keys()),
+                       "max_cone_angle": round(G.max_cone_angle(v["head_profile"]), 1)}
+    return {"printers": printers, "orca": " ".join(S.find_orca(cfg) or []) or None,
+            "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")), "model": cfg["model"]}
+
+
+# --------------------------------------------------------------------------- Einstellungen
+class SettingsReq(BaseModel):
+    anthropic_api_key: str | None = None
+    orca_path: str | None = None
+
+
+@app.get("/api/settings")
+def get_settings():
+    s = C.load_settings()
+    k = s.get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY") or ""
+    orca = S.find_orca(cfg)
+    return {"api_key_set": bool(k), "api_key_hint": (k[:10] + "…" + k[-4:]) if len(k) > 16 else "",
+            "orca_path": s.get("orca_path", ""), "orca_found": " ".join(orca) if orca else None,
+            "data_dir": str(C.DATA), "output_dir": str(_output_dir())}
+
+
+@app.post("/api/settings")
+def set_settings(req: SettingsReq):
+    global cfg
+    if req.anthropic_api_key:
+        k = req.anthropic_api_key.strip()
+        if not k.startswith("sk-ant-"):
+            raise HTTPException(400, "Das sieht nicht wie ein Anthropic-API-Key aus (beginnt mit sk-ant-).")
+        try:
+            import anthropic
+            anthropic.Anthropic(api_key=k).models.list(limit=1)
+        except Exception as e:
+            msg = str(e)
+            if "401" in msg or "authentication" in msg.lower():
+                raise HTTPException(400, "Der Key wurde von Anthropic abgelehnt. Bitte nochmal kopieren.")
+        C.save_settings(anthropic_api_key=k)
+    if req.orca_path is not None:
+        p = req.orca_path.strip().strip('"')
+        if p and not Path(p).is_file():
+            raise HTTPException(400, f"Datei nicht gefunden: {p}")
+        C.save_settings(orca_path=p)
+    cfg = C.load()
+    return get_settings()
+
+
+# --------------------------------------------------------------------------- Version / Update / Beenden
+from kislicer import updater as U  # noqa: E402
+
+
+@app.get("/api/version")
+def version_info():
+    return {"version": U.version(), "sha": (U.installed_sha() or "")[:7], "repo": U.repo_info().get("repo")}
+
+
+@app.get("/api/update/check")
+def update_check():
+    return U.check()
+
+
+def _restart(extra):
+    import subprocess
+    import sys
+    py = sys.executable
+    launcher = ROOT / "launcher.pyw"
+    subprocess.Popen([py, str(launcher), *extra], cwd=str(ROOT))
+    import threading
+    threading.Timer(0.8, lambda: os._exit(0)).start()
+
+
+@app.post("/api/update/apply")
+def update_apply():
+    try:
+        changed = U.apply()
+    except Exception as e:
+        raise HTTPException(500, f"Update fehlgeschlagen: {e}")
+    if changed:
+        _restart(["--after-update", "--no-update"])
+    return {"updated": changed}
+
+
+@app.post("/api/shutdown")
+def shutdown():
+    import threading
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return {"ok": True}
+
+
+@app.post("/api/upload")
+async def upload(file: UploadFile = File(...)):
+    name = (file.filename or "modell.stl").lower()
+    if not name.endswith((".stl", ".3mf", ".obj")):
+        raise HTTPException(400, "Bitte eine STL-, 3MF- oder OBJ-Datei hochladen")
+    job_id = uuid.uuid4().hex[:12]
+    d = JOBS / job_id
+    d.mkdir()
+    src = d / ("input" + Path(name).suffix)
+    src.write_bytes(await file.read())
+    try:
+        mesh = A.load_mesh(src)
+    except Exception as e:
+        shutil.rmtree(d, ignore_errors=True)
+        raise HTTPException(400, f"Modell konnte nicht gelesen werden: {e}")
+    mesh.export(d / "model_in.stl")
+    (d / "meta.json").write_text(json.dumps({"filename": file.filename}, ensure_ascii=False), encoding="utf-8")
+    ana = A.analyze(mesh)
+    (d / "analysis.json").write_text(json.dumps(ana, indent=1), encoding="utf-8")
+    return {"job_id": job_id, "analysis": ana, "filename": file.filename}
+
+
+@app.get("/api/jobs/{job_id}/model.stl")
+def model(job_id: str):
+    return FileResponse(job_dir(job_id) / "model_in.stl", media_type="model/stl")
+
+
+class PlanReq(BaseModel):
+    job_id: str
+    printer: str
+    filament: str
+    goal: str
+
+
+@app.post("/api/plan")
+def plan(req: PlanReq):
+    d = job_dir(req.job_id)
+    ana = json.loads((d / "analysis.json").read_text(encoding="utf-8"))
+    printer = cfg["printers"][req.printer]
+    try:
+        p = P.plan_with_claude(req.goal, printer, req.filament, base_process(req.printer), ana, cfg["model"])
+    except Exception as e:
+        p = P.plan_fallback(req.goal, ana, printer)
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            p["warnings"] = f"Claude nicht erreichbar ({e}). Es wurden einfache Regeln benutzt."
+    (d / "plan.json").write_text(json.dumps(p, indent=1, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+class SliceReq(BaseModel):
+    job_id: str
+    printer: str
+    filament: str
+    plan: dict
+
+
+@app.post("/api/slice")
+def do_slice(req: SliceReq):
+    d = job_dir(req.job_id)
+    mesh = A.load_mesh(d / "model_in.stl")
+    (d / "plan.json").write_text(json.dumps(req.plan, indent=1, ensure_ascii=False), encoding="utf-8")
+    t0 = time.time()
+    try:
+        res = S.slice_job(d, mesh, req.printer, req.filament, req.plan, P.plan_to_overrides(req.plan), cfg)
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse({"error": str(e)}, status_code=500)
+    try:
+        O.add_thumbnail(d / "result.gcode", mesh)
+    except Exception as e:
+        res.setdefault("warnings", []).append(f"Vorschaubild konnte nicht erzeugt werden: {e}")
+    (d / "slice.json").write_text(json.dumps({"printer": req.printer, "filament": req.filament}), encoding="utf-8")
+    res["seconds"] = round(time.time() - t0, 1)
+    res["download"] = f"/api/jobs/{req.job_id}/download"
+    res["filename"] = _nice_name(d)
+    res.pop("gcode", None)
+    return res
+
+
+@app.get("/api/jobs/{job_id}/download")
+def download(job_id: str):
+    d = job_dir(job_id)
+    f = d / "result.gcode"
+    if not f.exists():
+        raise HTTPException(404, "Noch kein G-Code")
+    return FileResponse(f, filename=_nice_name(d))
+
+
+def _read(d: Path, name: str) -> dict:
+    p = d / name
+    return json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
+
+
+def _nice_name(d: Path) -> str:
+    return O.nice_name(_read(d, "meta.json").get("filename", ""), _read(d, "slice.json").get("filament", ""),
+                       _read(d, "plan.json"))
+
+
+def _output_dir() -> Path:
+    return Path(cfg["output_dir"]).expanduser() if cfg.get("output_dir") else O.default_output_dir()
+
+
+# --------------------------------------------------------------------------- Stufe 1: Cloud-Uebergabe
+def _handoff(d: Path, open_windows=True) -> dict:
+    f = d / "result.gcode"
+    if not f.exists():
+        raise HTTPException(404, "Noch kein G-Code")
+    dst = O.export(f, _output_dir(), _nice_name(d))
+    if open_windows:
+        O.show_in_explorer(dst)
+        O.open_cloud_page()
+    return {"path": str(dst), "name": dst.name, "cloud_url": O.CLOUD_URL}
+
+
+@app.post("/api/jobs/{job_id}/handoff")
+def handoff(job_id: str):
+    return _handoff(job_dir(job_id))
+
+
+# --------------------------------------------------------------------------- Stufe 2: direkt senden
+TOKEN_FILE = C.DATA / "cloud_token.json"
+
+
+def _token() -> str | None:
+    if TOKEN_FILE.exists():
+        return json.loads(TOKEN_FILE.read_text(encoding="utf-8-sig")).get("token")
+    return None
+
+
+def _cloud() -> CL.AnycubicCloud:
+    t = _token()
+    if not t:
+        raise CL.CloudError("Kein Cloud-Token hinterlegt")
+    return CL.AnycubicCloud(t, debug_file=JOBS / "cloud_debug.log")
+
+
+@app.get("/api/cloud/status")
+def cloud_status():
+    if not _token():
+        return {"configured": False}
+    try:
+        c = _cloud()
+        user = c.user()
+        printers = c.printers()
+        for p in printers:
+            try:
+                p["ace"] = c.printer_ace(p["id"])
+            except Exception:
+                p["ace"] = []
+        return {"configured": True, "mode": c.mode, "user": user, "printers": printers}
+    except Exception as e:
+        return {"configured": True, "error": str(e)}
+
+
+class TokenReq(BaseModel):
+    token: str | None = None
+    auto: bool = False
+
+
+@app.post("/api/cloud/token")
+def cloud_token(req: TokenReq):
+    tok = CL.find_slicer_token() if req.auto else (req.token or "").strip()
+    if not tok:
+        raise HTTPException(400, "Kein Token in den Logs von Anycubic Slicer Next gefunden. "
+                                 "Bitte den Web-Token aus dem Browser einfügen (Anleitung im Dialog).")
+    try:
+        c = CL.AnycubicCloud(tok, debug_file=JOBS / "cloud_debug.log")
+        user = c.user()
+    except Exception as e:
+        raise HTTPException(400, f"Token funktioniert nicht: {e}")
+    TOKEN_FILE.write_text(json.dumps({"token": tok, "mode": c.mode}), encoding="utf-8")
+    return {"ok": True, "mode": c.mode, "user": user}
+
+
+@app.delete("/api/cloud/token")
+def cloud_token_delete():
+    TOKEN_FILE.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+class SendReq(BaseModel):
+    printer_id: int
+    ace_slot: int | None = None
+    bed_clear: bool = False
+    timelapse: bool = False
+
+
+@app.post("/api/jobs/{job_id}/send")
+def send(job_id: str, req: SendReq):
+    d = job_dir(job_id)
+    if not req.bed_clear:
+        raise HTTPException(400, "Bitte bestätigen, dass das Druckbett frei ist.")
+    steps = []
+    # Vorab-Pruefungen: bei Eingabefehlern keine automatische Uebergabe
+    try:
+        c = _cloud()
+        printer = next((p for p in c.printers() if int(p["id"]) == req.printer_id), None)
+        ace = c.printer_ace(req.printer_id) if printer else []
+    except Exception as e:
+        traceback.print_exc()
+        return {"ok": False, "error": str(e), "fallback": _handoff(d), "steps": steps}
+    if not printer:
+        raise HTTPException(400, "Drucker nicht im Konto gefunden")
+    if not printer["online"]:
+        raise HTTPException(400, f"{printer['name']} ist offline")
+    if printer["printing"]:
+        raise HTTPException(400, f"{printer['name']} druckt gerade")
+    if ace and req.ace_slot is None:
+        raise HTTPException(400, "Der Drucker hat eine ACE: bitte einen Slot auswählen")
+    try:
+        name = _nice_name(d)
+        fid = c.upload(d / "result.gcode", name, log=steps.append)
+        steps.append("Hochgeladen")
+        gid = c.wait_for_gcode(fid, log=lambda m: None)
+        info = c.gcode_info(gid)
+        slot = next((s for s in ace if s["index"] == req.ace_slot), None) if ace else None
+        msg = c.start_print(req.printer_id, info["file_id"] or fid,
+                            ace_slot=req.ace_slot if ace else None, materials=info["materials"],
+                            slot_color=slot["color"] if slot else None, timelapse=req.timelapse)
+        steps.append("Druckauftrag gesendet")
+        return {"ok": True, "printer": printer["name"], "file": name, "msgid": msg, "steps": steps}
+    except Exception as e:
+        traceback.print_exc()
+        ho = _handoff(d)
+        return {"ok": False, "error": str(e), "fallback": ho, "steps": steps}
+
+
+@app.get("/api/cloud/printer/{printer_id}/job")
+def printer_job(printer_id: int):
+    try:
+        c = _cloud()
+        p = next((p for p in c.printers() if int(p["id"]) == printer_id), None)
+        return {"printer": p, "job": c.current_job(printer_id)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+if __name__ == "__main__":
+    import webbrowser
+    url = f"http://localhost:{cfg['port']}"
+    print(f"KI-Slicer läuft auf {url}")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    uvicorn.run(app, host="127.0.0.1", port=cfg["port"])

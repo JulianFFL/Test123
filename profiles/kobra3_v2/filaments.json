@@ -1,0 +1,16 @@
+{
+ "Anycubic ABS": "Anycubic_ABS.json",
+ "Anycubic ASA": "Anycubic_ASA.json",
+ "Anycubic PETG": "Anycubic_PETG.json",
+ "Anycubic PLA": "Anycubic_PLA.json",
+ "Anycubic PLA Galaxy": "Anycubic_PLA_Galaxy.json",
+ "Anycubic PLA Glow": "Anycubic_PLA_Glow.json",
+ "Anycubic PLA High Speed": "Anycubic_PLA_High_Speed.json",
+ "Anycubic PLA Marble": "Anycubic_PLA_Marble.json",
+ "Anycubic PLA Matte": "Anycubic_PLA_Matte.json",
+ "Anycubic PLA Metal": "Anycubic_PLA_Metal.json",
+ "Anycubic PLA SE": "Anycubic_PLA_SE.json",
+ "Anycubic PLA Silk": "Anycubic_PLA_Silk.json",
+ "Anycubic PLA Translucent": "Anycubic_PLA_Translucent.json",
+ "Anycubic TPU": "Anycubic_TPU.json"
+}

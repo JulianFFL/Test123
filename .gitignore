@@ -1,0 +1,9 @@
+.env
+cloud_token.json
+config.json
+data/
+jobs/
+.venv/
+venv/
+__pycache__/
+*.pyc

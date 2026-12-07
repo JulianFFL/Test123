@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KI-Slicer</title>
+<link rel="icon" href="/static/icon.png">
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --line: #2a2f3a;
+    --text: #e6e8ec; --muted: #8b93a3; --accent: #4ade80; --accent2: #38bdf8; --warn: #fbbf24; --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: grid; grid-template-columns: 420px 1fr; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 18px 18px 40px; }
+  h1 { font-size: 18px; margin: 0 0 2px; letter-spacing: .3px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; margin-right: 120px; }
+  .step { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+  .step h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .step h2 b { color: var(--accent); margin-right: 6px; }
+  .disabled { opacity: .45; pointer-events: none; }
+  #drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; transition: .15s; }
+  #drop.over, #drop:hover { border-color: var(--accent); color: var(--text); }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  select, input, textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; }
+  textarea { resize: vertical; min-height: 64px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+  .chip:hover { border-color: var(--accent2); }
+  button.main { width: 100%; margin-top: 10px; background: var(--accent); color: #06210f; border: 0; border-radius: 8px; padding: 10px; font-weight: 700; font: inherit; font-weight: 700; cursor: pointer; }
+  button.main:disabled { opacity: .5; cursor: wait; }
+  button.alt { background: var(--accent2); color: #04202c; }
+  .kv { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: 12px; }
+  .kv span:nth-child(odd) { color: var(--muted); }
+  .note { font-size: 12.5px; padding: 8px 10px; border-radius: 6px; margin-top: 8px; background: #11261a; border: 1px solid #1f4d31; }
+  .note.warn { background: #2a2210; border-color: #5c4a14; }
+  .note.err { background: #2b1414; border-color: #6b2525; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+  .check { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12.5px; color: var(--text); }
+  .check input { width: auto; }
+  main { position: relative; overflow: hidden; }
+  #view { width: 100%; height: 100%; display: block; }
+  #hud { position: absolute; left: 16px; bottom: 16px; right: 16px; display: none; gap: 12px; align-items: center; background: rgba(23,26,33,.9); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  #hud input { flex: 1; }
+  #legend { position: absolute; right: 16px; top: 16px; background: rgba(23,26,33,.9); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 12px; display: none; }
+  #legend div { display: flex; align-items: center; gap: 6px; }
+  #legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  #status { position: absolute; left: 16px; top: 16px; color: var(--muted); font-size: 12px; }
+  a.dl { display: block; text-align: center; margin-top: 10px; background: var(--accent); color: #06210f; text-decoration: none; padding: 10px; border-radius: 8px; font-weight: 700; }
+  .btnrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .btn2 { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 9px; font: inherit; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; }
+  .btn2:hover { border-color: var(--accent2); }
+  .btn2.pri { background: var(--accent2); color: #04202c; border-color: var(--accent2); }
+  .send { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .send h3 { font-size: 12px; margin: 0 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .bar { height: 8px; background: var(--bg); border-radius: 99px; overflow: hidden; margin: 6px 0; border: 1px solid var(--line); }
+  .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .5s; }
+  #topBtns { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
+  #topBtns .btn2 { padding: 6px 10px; }
+  .foot { margin-top: 16px; font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .foot button { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 6px; padding: 4px 8px; cursor: pointer; font: inherit; }
+  .foot button:hover { color: var(--text); border-color: var(--accent2); }
+  #updBanner { display: none; }
+  aside { position: relative; }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 10; }
+  .modal.on { display: flex; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; width: 520px; max-width: 92vw; }
+  .box h2 { margin: 0 0 4px; font-size: 16px; }
+  .box ol { padding-left: 18px; margin: 6px 0; font-size: 13px; }
+  .box code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+  .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: s .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<aside>
+  <div id="topBtns"><button class="btn2" id="setBtn" title="Einstellungen">⚙</button><button class="btn2" id="cloudBtn" title="Anycubic-Konto">☁ Cloud</button></div>
+  <h1>KI-<span>Slicer</span></h1>
+  <div class="sub">Sag, was du willst. Claude stellt OrcaSlicer ein, nicht-planar wenn's hilft.</div>
+
+  <div class="note" id="updBanner"></div>
+  <div class="step" id="s1">
+    <h2><b>1</b>Modell</h2>
+    <div id="drop">STL / 3MF / OBJ hier reinziehen oder klicken</div>
+    <input type="file" id="file" accept=".stl,.3mf,.obj" hidden>
+    <div id="ana"></div>
+  </div>
+
+  <div class="step disabled" id="s2">
+    <h2><b>2</b>Drucker &amp; Ziel</h2>
+    <div class="row">
+      <div><label>Drucker</label><select id="printer"></select></div>
+      <div><label>Filament</label><select id="filament"></select></div>
+    </div>
+    <label>Was ist dir wichtig?</label>
+    <textarea id="goal" placeholder="z.B. Muss sehr stabil sein, wird auf Zug belastet. Ohne Support bitte."></textarea>
+    <div class="chips">
+      <span class="chip" data-t="Muss möglichst stabil sein.">💪 stabil</span>
+      <span class="chip" data-t="Soll richtig schick aussehen, glatte Oberflächen.">✨ schick</span>
+      <span class="chip" data-t="Möglichst schnell fertig.">⚡ schnell</span>
+      <span class="chip" data-t="Ohne Support, saubere Überhänge.">🚫 ohne Support</span>
+    </div>
+    <button class="main" id="planBtn">KI-Einstellungen holen</button>
+    <div id="keyInfo"></div>
+  </div>
+
+  <div class="step disabled" id="s3">
+    <h2><b>3</b>Plan der KI <span style="text-transform:none;letter-spacing:0">(anpassbar)</span></h2>
+    <div id="why"></div>
+    <div id="form"></div>
+    <button class="main alt" id="sliceBtn">Slicen</button>
+  </div>
+
+  <div class="step disabled" id="s4">
+    <h2><b>4</b>Ergebnis</h2>
+    <div id="res"></div>
+  </div>
+  <div class="foot"><span id="ver"></span><span><button id="updBtn">Nach Updates suchen</button> <button id="quitBtn" title="KI-Slicer beenden">Beenden</button></span></div>
+</aside>
+<div class="modal" id="setModal"><div class="box">
+  <h2>Einstellungen</h2>
+  <div id="setState"></div>
+  <div class="step" style="margin-top:12px"><h2><b>1</b>Claude-API-Key</h2>
+    <div style="font-size:12.5px">Damit Claude die Einstellungen wählt. Key erstellen auf
+      <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color:var(--accent2)">console.anthropic.com</a> → „Create Key“, dann hier einfügen.</div>
+    <input id="keyIn" type="password" placeholder="sk-ant-…" style="margin-top:8px">
+    <button class="btn2 pri" id="keySave" style="width:100%;margin-top:8px">Key speichern</button></div>
+  <div class="step"><h2><b>2</b>OrcaSlicer</h2>
+    <div id="orcaState" style="font-size:12.5px"></div>
+    <input id="orcaIn" placeholder="Nur nötig, wenn nicht gefunden: z.B. C:\Program Files\OrcaSlicer\orca-slicer.exe" style="margin-top:8px">
+    <button class="btn2" id="orcaSave" style="width:100%;margin-top:8px">Pfad speichern</button></div>
+  <div style="display:flex;justify-content:flex-end"><button class="btn2" id="setClose">Schließen</button></div>
+  <div style="font-size:11.5px;color:var(--muted);margin-top:8px" id="dataDir"></div>
+</div></div>
+<div class="modal" id="cloudModal"><div class="box">
+  <h2>Anycubic-Konto verbinden</h2>
+  <div style="color:var(--muted);font-size:12.5px">Damit „Jetzt drucken“ G-Code in deine Anycubic Cloud laden und den Druck starten kann. Inoffizieller Zugang: Bei Problemen fällt der KI-Slicer automatisch auf die manuelle Übergabe zurück.</div>
+  <div id="cloudState"></div>
+  <div class="step" style="margin-top:12px"><h2><b>A</b>Automatisch aus Anycubic Slicer Next</h2>
+    <div style="font-size:12.5px">Slicer Next starten und angemeldet sein, dann:</div>
+    <button class="btn2 pri" id="tokAuto" style="width:100%;margin-top:8px">Token aus Slicer Next übernehmen</button></div>
+  <div class="step"><h2><b>B</b>Web-Token aus dem Browser</h2>
+    <ol><li><a href="https://cloud-universe.anycubic.com/file" target="_blank" style="color:var(--accent2)">cloud-universe.anycubic.com</a> öffnen und anmelden</li>
+    <li><b>F12</b> drücken → Reiter <b>Konsole</b></li>
+    <li><code>localStorage["XX-Token"]</code> eintippen, Enter</li>
+    <li>Die Zeichenkette (ohne Anführungszeichen) hier einfügen</li></ol>
+    <input id="tokIn" placeholder="Token einfügen" type="password">
+    <button class="btn2 pri" id="tokSave" style="width:100%;margin-top:8px">Verbinden</button></div>
+  <div style="display:flex;gap:8px;justify-content:space-between;margin-top:6px">
+    <button class="btn2" id="tokDel">Verbindung trennen</button><button class="btn2" id="cloudClose">Schließen</button></div>
+  <div style="font-size:11.5px;color:var(--muted);margin-top:8px">Der Token wird nur lokal in <code>cloud_token.json</code> gespeichert. Behandle die Datei wie ein Passwort.</div>
+</div></div>
+<main>
+  <canvas id="view"></canvas>
+  <div id="status">Noch kein Modell geladen</div>
+  <div id="legend"></div>
+  <div id="hud"><span style="font-size:12px;color:var(--muted)">Druckfortschritt</span><input type="range" id="prog" min="0" max="1000" value="1000"><span id="progv" style="font-size:12px;width:40px;text-align:right">100%</span></div>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+
+const $ = s => document.querySelector(s);
+let info, job = null, plan = null;
+
+// ---------------------------------------------------------------- 3D
+const canvas = $('#view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f1115);
+const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 5000);
+cam.position.set(160, 140, 200);
+const ctl = new OrbitControls(cam, canvas);
+ctl.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x223344, 1.2));
+const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(100, 200, 120); scene.add(dl);
+const world = new THREE.Group(); world.rotation.x = -Math.PI / 2; scene.add(world);  // Z nach oben
+let bed = null, obj = null, paths = null;
+function setBed(w = 250, d = 250) {
+  if (bed) world.remove(bed);
+  bed = new THREE.Group();
+  const g = new THREE.GridHelper(Math.max(w, d), Math.max(w, d) / 10, 0x2f3542, 0x222731);
+  g.rotation.x = Math.PI / 2; bed.add(g);
+  world.add(bed);
+}
+setBed();
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+(function loop() { ctl.update(); renderer.render(scene, cam); requestAnimationFrame(loop); })();
+
+function frame(box) {
+  const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()).length();
+  ctl.target.copy(c); cam.position.copy(c).add(new THREE.Vector3(0.7, 0.6, 0.9).multiplyScalar(s * 0.75));
+}
+function showModel(url) {
+  new STLLoader().load(url, geo => {
+    if (obj) world.remove(obj); if (paths) { world.remove(paths); paths = null; }
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox, c = bb.getCenter(new THREE.Vector3());
+    geo.translate(-c.x, -c.y, -bb.min.z);
+    obj = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x5b8def, metalness: .1, roughness: .55 }));
+    world.add(obj);
+    frame(new THREE.Box3().setFromObject(obj));
+    $('#status').textContent = 'Modell'; $('#hud').style.display = 'none'; $('#legend').style.display = 'none';
+  });
+}
+const TYPES = [['Außenwand', 0xf97316], ['Innenwand', 0xfacc15], ['Überhang', 0x3b82f6], ['Oberseite', 0xef4444],
+  ['Unterseite', 0x22c55e], ['Massiv', 0xa855f7], ['Füllung', 0x7c2d12], ['Brücke', 0x06b6d4], ['Support', 0x84cc16], ['Sonstiges', 0x9ca3af]];
+function showPaths(pv, bedW, bedD) {
+  if (obj) obj.visible = false;
+  if (paths) world.remove(paths);
+  const n = pv.types.length, pos = new Float32Array(pv.positions), col = new Float32Array(n * 6);
+  const cx = bedW / 2, cy = bedD / 2;
+  for (let i = 0; i < n * 2; i++) { pos[i * 3] -= cx; pos[i * 3 + 1] -= cy; }
+  const tmp = new THREE.Color();
+  for (let i = 0; i < n; i++) { tmp.setHex(TYPES[pv.types[i]][1]); for (let k = 0; k < 2; k++) { col[i * 6 + k * 3] = tmp.r; col[i * 6 + k * 3 + 1] = tmp.g; col[i * 6 + k * 3 + 2] = tmp.b; } }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  paths = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true }));
+  world.add(paths);
+  g.computeBoundingBox(); frame(new THREE.Box3().setFromObject(paths));
+  $('#hud').style.display = 'flex';
+  const used = [...new Set(pv.types)].sort((a, b) => a - b);
+  $('#legend').innerHTML = used.map(t => `<div><i style="background:#${TYPES[t][1].toString(16).padStart(6, '0')}"></i>${TYPES[t][0]}</div>`).join('');
+  $('#legend').style.display = 'block';
+  $('#status').textContent = `Druckpfad · ${pv.total.toLocaleString('de')} Segmente` + (pv.total > n ? ` (Vorschau: ${n.toLocaleString('de')})` : '');
+  $('#prog').oninput = e => { const f = e.target.value / 1000; g.setDrawRange(0, Math.floor(n * f) * 2); $('#progv').textContent = Math.round(f * 100) + '%'; };
+  $('#prog').value = 1000; g.setDrawRange(0, n * 2);
+}
+
+// ---------------------------------------------------------------- UI
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function api(url, opts) {
+  const r = await fetch(url, opts); const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || j.error || r.statusText); return j;
+}
+function busy(btn, on, text) { btn.disabled = on; btn.innerHTML = on ? `<span class="spin"></span>${text}` : btn.dataset.label; }
+document.querySelectorAll('button.main').forEach(b => b.dataset.label = b.textContent);
+
+info = await api('/api/info');
+for (const [k, p] of Object.entries(info.printers)) $('#printer').add(new Option(p.name, k));
+function fillFil() {
+  const p = info.printers[$('#printer').value]; $('#filament').innerHTML = '';
+  p.filaments.forEach(f => $('#filament').add(new Option(f.replace('Anycubic ', ''), f)));
+  $('#filament').value = p.filaments.find(f => f === 'Anycubic PLA') || p.filaments[0];
+}
+$('#printer').onchange = fillFil; fillFil();
+function hints() {
+  let s = '';
+  if (!info.api_key) s += '<div class="note warn" style="cursor:pointer" onclick="document.querySelector(\'#setBtn\').click()">Noch kein Claude-API-Key: es laufen nur einfache Regeln. <u>Jetzt eintragen</u></div>';
+  if (!info.orca) s += '<div class="note err" style="cursor:pointer" onclick="document.querySelector(\'#setBtn\').click()">OrcaSlicer nicht gefunden. <u>Einstellungen öffnen</u></div>';
+  $('#keyInfo').innerHTML = s;
+}
+hints();
+
+document.querySelectorAll('.chip').forEach(c => c.onclick = () => { const t = $('#goal'); t.value = (t.value.trim() + ' ' + c.dataset.t).trim(); });
+
+const drop = $('#drop');
+drop.onclick = () => $('#file').click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
+$('#file').onchange = e => e.target.files[0] && upload(e.target.files[0]);
+
+async function upload(f) {
+  drop.innerHTML = `<span class="spin"></span>${esc(f.name)} wird analysiert …`;
+  const fd = new FormData(); fd.append('file', f);
+  try {
+    const j = await api('/api/upload', { method: 'POST', body: fd });
+    job = j.job_id; const a = j.analysis;
+    drop.textContent = f.name;
+    const oh = a.ueberhang_flaeche_mm2;
+    $('#ana').innerHTML = `<div class="kv" style="margin-top:10px">
+      <span>Größe</span><span>${a.groesse_mm.join(' × ')} mm</span>
+      <span>Volumen</span><span>${a.volumen_cm3 ?? '?'} cm³</span>
+      <span>Überhänge &gt;45°</span><span>${Math.round(oh['45_60_grad'] + oh['60_75_grad'] + oh.ueber_75_grad_bruecken)} mm²</span>
+      <span>Max. Überhang</span><span>${a.max_ueberhang_grad}°</span>
+      <span>Gewölbte Oberseiten</span><span>${Math.round(a.gewoelbte_oberseiten_mm2)} mm²</span></div>` +
+      (a.wasserdicht ? '' : '<div class="note warn">Modell ist nicht wasserdicht, das kann Probleme machen.</div>');
+    $('#s2').classList.remove('disabled');
+    showModel(`/api/jobs/${job}/model.stl`);
+  } catch (e) { drop.textContent = 'Fehler: ' + e.message; }
+}
+
+const FIELDS = [
+  ['nonplanar_mode', 'Nicht-planar', 'sel', { none: 'aus (normal)', smooth_top: 'Glatte Oberseiten', conical: 'Konisch (Überhänge)' }],
+  ['cone_angle', 'Kegelwinkel °', 'num', 0.5], ['cone_direction', 'Kegelrichtung', 'sel', { outward: 'nach außen', inward: 'nach innen' }],
+  ['layer_height', 'Schichthöhe mm', 'num', 0.02], ['wall_loops', 'Wände', 'num', 1],
+  ['top_shell_layers', 'Deckschichten', 'num', 1], ['bottom_shell_layers', 'Bodenschichten', 'num', 1],
+  ['sparse_infill_density', 'Füllung %', 'num', 5], ['sparse_infill_pattern', 'Füllmuster', 'sel', 'grid gyroid cubic adaptivecubic crosshatch 3dhoneycomb lightning line honeycomb supportcubic'],
+  ['outer_wall_speed', 'Außenwand mm/s', 'num', 10], ['seam_position', 'Naht', 'sel', { aligned: 'ausgerichtet', nearest: 'nächste', back: 'hinten', random: 'zufällig' }],
+  ['wall_generator', 'Wandgenerator', 'sel', 'classic arachne'], ['ironing_type', 'Bügeln', 'sel', { 'no ironing': 'aus', top: 'Oberseiten', topmost: 'oberste' }],
+  ['brim_type', 'Brim', 'sel', { auto_brim: 'auto', no_brim: 'aus', outer_only: 'außen' }],
+  ['enable_support', 'Support', 'chk'], ['extra_perimeters_on_overhangs', 'Extra-Wände an Überhängen', 'chk'], ['overhang_reverse', 'Überhänge umkehren', 'chk'],
+];
+function renderPlan(p) {
+  const pr = info.printers[$('#printer').value];
+  $('#why').innerHTML = `<div class="note">${esc(p.explanation)}${p._quelle === 'regeln' ? '' : ''}</div>` + (p.warnings ? `<div class="note warn">${esc(p.warnings)}</div>` : '');
+  let h = '<div class="grid2">';
+  for (const [k, label, t, o] of FIELDS) {
+    if (t === 'chk') continue;
+    let inp;
+    if (t === 'sel') { const opts = typeof o === 'string' ? Object.fromEntries(o.split(' ').map(x => [x, x])) : o;
+      inp = `<select data-k="${k}">${Object.entries(opts).map(([v, l]) => `<option value="${v}" ${p[k] === v ? 'selected' : ''}>${l}</option>`).join('')}${p[k] == null ? '<option value="" selected>Profil</option>' : ''}</select>`; }
+    else inp = `<input type="number" step="${o}" data-k="${k}" value="${p[k] ?? ''}" placeholder="Profil" ${k === 'cone_angle' ? `max="${pr.max_cone_angle}"` : ''}>`;
+    h += `<div data-f="${k}"><label>${label}</label>${inp}</div>`;
+  }
+  h += '</div>';
+  for (const [k, label, t] of FIELDS) if (t === 'chk') h += `<label class="check"><input type="checkbox" data-k="${k}" ${p[k] ? 'checked' : ''}>${label}</label>`;
+  h += `<div style="font-size:11.5px;color:var(--muted);margin-top:8px">Max. sicherer Kegelwinkel laut Druckkopf-Profil: ${pr.max_cone_angle}°</div>`;
+  $('#form').innerHTML = h;
+  const sync = () => { const m = $('[data-k=nonplanar_mode]').value; ['cone_angle', 'cone_direction'].forEach(k => $(`[data-f=${k}]`).style.display = m === 'conical' ? '' : 'none'); };
+  $('[data-k=nonplanar_mode]').onchange = sync; sync();
+}
+function readPlan() {
+  const p = { ...plan };
+  document.querySelectorAll('#form [data-k]').forEach(el => {
+    const k = el.dataset.k;
+    if (el.type === 'checkbox') p[k] = el.checked;
+    else if (el.type === 'number') { if (el.value === '') delete p[k]; else p[k] = Number(el.value); }
+    else { if (el.value === '') delete p[k]; else p[k] = el.value; }
+  });
+  return p;
+}
+
+$('#planBtn').onclick = async () => {
+  const b = $('#planBtn'); busy(b, true, 'Claude denkt nach …');
+  try {
+    plan = await api('/api/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: job, printer: $('#printer').value, filament: $('#filament').value, goal: $('#goal').value || 'Ausgewogener Standarddruck' }) });
+    renderPlan(plan); $('#s3').classList.remove('disabled');
+  } catch (e) { $('#why').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+  busy(b, false);
+};
+
+$('#sliceBtn').onclick = async () => {
+  const b = $('#sliceBtn'); busy(b, true, 'Slicen läuft …');
+  $('#s4').classList.remove('disabled'); $('#res').innerHTML = '<span class="spin"></span>OrcaSlicer arbeitet, bei konischem Slicing kann das eine Minute dauern …';
+  try {
+    const p = readPlan();
+    const r = await api('/api/slice', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: job, printer: $('#printer').value, filament: $('#filament').value, plan: p }) });
+    const st = r.stats || {};
+    let h = `<div class="kv">
+      <span>Modus</span><span>${{ none: 'normal', smooth_top: 'glatte Oberseiten', conical: 'konisch ' + (r.cone_angle ?? '') + '°' }[r.mode]}</span>
+      ${r.orca_estimate ? `<span>Zeit (Orca)</span><span>${esc(r.orca_estimate)}</span>` : ''}
+      ${r.filament_g ? `<span>Filament</span><span>${esc(r.filament_g)} g</span>` : ''}
+      ${r.mode !== 'none' ? `<span>Angepasste Bewegungen</span><span>${(st.moves_modified || 0).toLocaleString('de')}</span>` : ''}
+      ${r.mode === 'smooth_top' ? `<span>Anhebung</span><span>${(+st.min_lift).toFixed(2)} … +${(+st.max_lift).toFixed(2)} mm</span>` : ''}
+      ${r.collisions ? `<span>Kollisionsprüfung</span><span style="color:${r.collisions.treffer ? 'var(--bad)' : 'var(--accent)'}">${r.collisions.treffer ? r.collisions.treffer + ' Treffer' : 'ok'}</span>` : ''}
+      <span>Dauer</span><span>${r.seconds} s</span></div>`;
+    for (const w of r.warnings || []) h += `<div class="note warn">${esc(w)}</div>`;
+    h += `<div style="font-size:12px;color:var(--muted);margin-top:8px">Datei: ${esc(r.filename)}</div>
+      <div class="btnrow"><button class="btn2 pri" id="handoffBtn">☁ In Cloud hochladen</button><a class="btn2" href="${r.download}">Herunterladen</a></div>
+      <div id="handoffRes"></div>
+      <div class="send" id="send"></div>`;
+    $('#res').innerHTML = h;
+    $('#handoffBtn').onclick = handoff;
+    renderSend();
+    const bedW = $('#printer').value === 'kobra3_v2' ? 255 : 250;
+    showPaths(r.preview, bedW, bedW);
+  } catch (e) { $('#res').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+  busy(b, false);
+};
+
+// ---------------------------------------------------------------- Cloud
+let cloud = null, poll = null;
+async function handoff() {
+  const b = $('#handoffBtn'); b.disabled = true;
+  try {
+    const r = await api(`/api/jobs/${job}/handoff`, { method: 'POST' });
+    $('#handoffRes').innerHTML = `<div class="note">Gespeichert als <b>${esc(r.name)}</b>. Der Explorer zeigt die Datei, die Cloud-Seite ist offen: Datei einfach rüberziehen und in der App bzw. auf der Seite „Drucken“ wählen.</div>`;
+  } catch (e) { $('#handoffRes').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+  b.disabled = false;
+}
+async function loadCloud(force) {
+  if (cloud && !force) return cloud;
+  cloud = await api('/api/cloud/status');
+  $('#cloudBtn').innerHTML = cloud.configured && !cloud.error ? '☁ <span style="color:var(--accent)">verbunden</span>' : '☁ Cloud';
+  return cloud;
+}
+const stateText = p => !p.online ? ['offline', 'var(--muted)'] : p.printing ? ['druckt', 'var(--warn)'] : ['bereit', 'var(--accent)'];
+async function renderSend() {
+  const el = $('#send'); if (!el) return;
+  el.innerHTML = '<h3>Direkt drucken</h3><span class="spin"></span>Cloud wird abgefragt …';
+  const c = await loadCloud(true).catch(e => ({ error: e.message, configured: true }));
+  if (!c.configured) { el.innerHTML = '<h3>Direkt drucken</h3><div style="font-size:12.5px;color:var(--muted)">Verbinde dein Anycubic-Konto, dann geht der Druck mit einem Klick an den Drucker.</div><button class="btn2" style="width:100%;margin-top:8px" onclick="document.querySelector(\'#cloudBtn\').click()">Konto verbinden</button>'; return; }
+  if (c.error) { el.innerHTML = `<h3>Direkt drucken</h3><div class="note warn">Cloud nicht erreichbar: ${esc(c.error)}<br>Nutze „In Cloud hochladen“ oder verbinde das Konto neu.</div>`; return; }
+  if (!c.printers.length) { el.innerHTML = '<h3>Direkt drucken</h3><div class="note warn">Keine Drucker im Konto gefunden.</div>'; return; }
+  const want = $('#printer').value === 'kobra3_v2' ? /kobra\s*3/i : /s1/i;
+  const pre = (c.printers.find(p => want.test(p.model || p.name) && p.available) || c.printers.find(p => want.test(p.model || p.name)) || c.printers[0]).id;
+  el.innerHTML = `<h3>Direkt drucken</h3>
+    <label>Drucker</label><select id="sendPrinter">${c.printers.map(p => { const [t] = stateText(p); return `<option value="${p.id}" ${p.id === pre ? 'selected' : ''}>${esc(p.name)} (${esc(p.model || '')}) · ${t}</option>`; }).join('')}</select>
+    <div id="aceRow"></div>
+    <label class="check"><input type="checkbox" id="bedClear">Druckbett ist frei und sauber</label>
+    <label class="check"><input type="checkbox" id="tl">Zeitraffer aufnehmen</label>
+    <button class="main" id="sendBtn" disabled>Jetzt drucken</button><div id="sendRes"></div>`;
+  const aceRow = () => {
+    const p = c.printers.find(p => String(p.id) === $('#sendPrinter').value);
+    const fil = ($('#filament').value.match(/PLA|PETG|ABS|ASA|TPU|PA/i) || [''])[0].toUpperCase();
+    const best = p.ace && (p.ace.find(s => s.loaded && String(s.type).toUpperCase() === fil) || p.ace.find(s => s.loaded) || p.ace[0]);
+    $('#aceRow').innerHTML = p.ace && p.ace.length ? `<label>ACE-Slot</label><select id="aceSlot">${p.ace.map(s => `<option value="${s.index}" ${best && s.index === best.index ? 'selected' : ''}>Slot ${s.index + 1}: ${esc(s.type)}${s.loaded ? '' : ' (leer?)'}</option>`).join('')}</select>` +
+      (best && fil && String(best.type).toUpperCase() !== fil ? `<div class="note warn">Kein ACE-Slot mit ${fil} gefunden. Prüf den Slot.</div>` : '') : '';
+    const [t, col] = stateText(p);
+    $('#sendBtn').dataset.label = `Jetzt drucken auf ${p.name}`; $('#sendBtn').textContent = $('#sendBtn').dataset.label;
+    $('#sendBtn').title = t; check();
+  };
+  const check = () => { const p = c.printers.find(p => String(p.id) === $('#sendPrinter').value); $('#sendBtn').disabled = !($('#bedClear').checked && p.available); };
+  $('#sendPrinter').onchange = aceRow; $('#bedClear').onchange = check; aceRow();
+  $('#sendBtn').onclick = sendPrint;
+}
+async function sendPrint() {
+  const b = $('#sendBtn'); busy(b, true, 'Hochladen & starten …');
+  const slot = $('#aceSlot') ? Number($('#aceSlot').value) : null;
+  try {
+    const r = await api(`/api/jobs/${job}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ printer_id: Number($('#sendPrinter').value), ace_slot: slot, bed_clear: $('#bedClear').checked, timelapse: $('#tl').checked }) });
+    if (r.ok) { $('#sendRes').innerHTML = `<div class="note">Druck auf <b>${esc(r.printer)}</b> gestartet.</div><div id="live"></div>`; startPoll(Number($('#sendPrinter').value)); }
+    else $('#sendRes').innerHTML = `<div class="note warn">Direkt drucken hat nicht geklappt: ${esc(r.error)}<br>Stattdessen gespeichert als <b>${esc(r.fallback.name)}</b>, Explorer und Cloud-Seite sind offen.</div>`;
+  } catch (e) { $('#sendRes').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+  busy(b, false); b.disabled = true;
+}
+function startPoll(pid) {
+  clearInterval(poll);
+  const tick = async () => {
+    const r = await api(`/api/cloud/printer/${pid}/job`).catch(() => null);
+    if (!r || r.error || !$('#live')) return;
+    const j = r.job;
+    $('#live').innerHTML = j ? `<div class="bar"><i style="width:${+j.progress || 0}%"></i></div><div class="kv"><span>Fortschritt</span><span>${+j.progress || 0}%</span>${j.remain_min != null ? `<span>Restzeit</span><span>${Math.floor(j.remain_min / 60)} h ${j.remain_min % 60} min</span>` : ''}</div>`
+      : `<div style="font-size:12px;color:var(--muted)">Warte auf Rückmeldung vom Drucker …</div>`;
+  };
+  tick(); poll = setInterval(tick, 15000);
+}
+async function showCloudModal() {
+  $('#cloudModal').classList.add('on'); $('#cloudState').innerHTML = '<div style="margin-top:8px"><span class="spin"></span>Prüfe Verbindung …</div>';
+  const c = await loadCloud(true).catch(e => ({ error: e.message }));
+  $('#cloudState').innerHTML = !c.configured ? '<div class="note warn">Noch nicht verbunden.</div>'
+    : c.error ? `<div class="note err">Verbindung gespeichert, aber Fehler: ${esc(c.error)}</div>`
+    : `<div class="note">Verbunden als <b>${esc(c.user.name)}</b> (${c.mode === 'slicer' ? 'Slicer-Token' : 'Web-Token'}) · ${c.printers.map(p => esc(p.name)).join(', ')}</div>`;
+}
+$('#cloudBtn').onclick = showCloudModal;
+$('#cloudClose').onclick = () => { $('#cloudModal').classList.remove('on'); renderSend(); };
+async function saveTok(body, btn) {
+  btn.dataset.label = btn.dataset.label || btn.textContent; busy(btn, true, 'Prüfe …');
+  try { await api('/api/cloud/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); await showCloudModal(); }
+  catch (e) { $('#cloudState').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+  busy(btn, false);
+}
+$('#tokAuto').onclick = () => saveTok({ auto: true }, $('#tokAuto'));
+$('#tokSave').onclick = () => saveTok({ token: $('#tokIn').value }, $('#tokSave'));
+$('#tokDel').onclick = async () => { await api('/api/cloud/token', { method: 'DELETE' }); cloud = null; await showCloudModal(); };
+loadCloud().catch(() => {});
+
+// ---------------------------------------------------------------- Einstellungen / Update
+async function showSettings() {
+  $('#setModal').classList.add('on');
+  const s = await api('/api/settings');
+  $('#setState').innerHTML = '';
+  $('#keyIn').placeholder = s.api_key_set ? `gespeichert: ${s.api_key_hint || '••••'} (neu einfügen zum Ändern)` : 'sk-ant-…';
+  $('#orcaState').innerHTML = s.orca_found ? `<span style="color:var(--accent)">✓ gefunden:</span> <code>${esc(s.orca_found)}</code>` : '<span style="color:var(--bad)">✗ nicht gefunden.</span> Installier OrcaSlicer oder gib den Pfad an.';
+  $('#orcaIn').value = s.orca_path || '';
+  $('#dataDir').innerHTML = `Deine Daten: <code>${esc(s.data_dir)}</code><br>Fertige G-Codes: <code>${esc(s.output_dir)}</code>`;
+}
+async function saveSetting(body, btn) {
+  btn.dataset.label = btn.dataset.label || btn.textContent; busy(btn, true, 'Prüfe …');
+  try {
+    await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    $('#keyIn').value = ''; info = await api('/api/info'); hints(); await showSettings();
+    $('#setState').innerHTML = '<div class="note">Gespeichert.</div>';
+  } catch (e) { $('#setState').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+  busy(btn, false);
+}
+$('#setBtn').onclick = showSettings;
+$('#setClose').onclick = () => $('#setModal').classList.remove('on');
+$('#keySave').onclick = () => saveSetting({ anthropic_api_key: $('#keyIn').value }, $('#keySave'));
+$('#orcaSave').onclick = () => saveSetting({ orca_path: $('#orcaIn').value }, $('#orcaSave'));
+if (!info.api_key) showSettings();
+
+async function doUpdate() {
+  $('#updBanner').style.display = 'block'; $('#updBanner').innerHTML = '<span class="spin"></span>Update wird installiert, der KI-Slicer startet gleich neu …';
+  try {
+    const r = await api('/api/update/apply', { method: 'POST' });
+    if (!r.updated) { $('#updBanner').innerHTML = 'Du hast schon die neueste Version.'; return; }
+    for (let i = 0; i < 60; i++) { await new Promise(r => setTimeout(r, 1000)); try { await fetch('/api/version'); location.reload(); return; } catch (e) {} }
+  } catch (e) { $('#updBanner').className = 'note err'; $('#updBanner').textContent = e.message; }
+}
+async function checkUpdate(manual) {
+  const v = await api('/api/version').catch(() => null);
+  if (v) $('#ver').textContent = `Version ${v.version}${v.sha ? ' · ' + v.sha : ''}`;
+  const u = await api('/api/update/check').catch(() => null);
+  if (u && u.available) {
+    $('#updBanner').style.display = 'block';
+    $('#updBanner').innerHTML = 'Es gibt ein Update für den KI-Slicer. <button class="btn2" id="updNow" style="margin-left:6px;padding:3px 10px">Jetzt installieren</button>';
+    $('#updNow').onclick = doUpdate;
+  } else if (manual) {
+    $('#updBanner').style.display = 'block';
+    $('#updBanner').innerHTML = u && u.error ? `Update-Prüfung nicht möglich: ${esc(u.error)}` : 'Du hast die neueste Version.';
+    setTimeout(() => $('#updBanner').style.display = 'none', 4000);
+  }
+}
+$('#updBtn').onclick = () => checkUpdate(true);
+$('#quitBtn').onclick = async () => { if (!confirm('KI-Slicer beenden?')) return; await fetch('/api/shutdown', { method: 'POST' }).catch(() => {}); document.body.innerHTML = '<div style="padding:40px;font-size:16px">KI-Slicer wurde beendet. Du kannst den Tab schließen. Neu starten über das Desktop-Symbol.</div>'; };
+checkUpdate(false);
+</script>
+</body>
+</html>

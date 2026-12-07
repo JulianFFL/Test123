@@ -1,0 +1,9 @@
+{
+  "orca_path": "",
+  "model": "claude-sonnet-5-5",
+  "port": 8765,
+  "printers": {
+    "kobra_s1":  { "head_profile": [[1.5, 1.0], [8.0, 4.0], [22.0, 7.0]] },
+    "kobra3_v2": { "head_profile": [[1.5, 1.0], [8.0, 4.0], [22.0, 7.0]] }
+  }
+}
