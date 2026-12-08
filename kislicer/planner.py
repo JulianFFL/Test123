@@ -127,6 +127,9 @@ def find_claude_code() -> str | None:
     cands = [home / ".local" / "bin" / "claude.exe", home / ".local" / "bin" / "claude"]
     if os.environ.get("APPDATA"):
         cands.append(Path(os.environ["APPDATA"]) / "npm" / "claude.cmd")
+    if os.environ.get("LOCALAPPDATA"):   # winget-Installation
+        cands.append(Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links" / "claude.exe")
+        cands += sorted(Path(os.environ["LOCALAPPDATA"]).glob("Microsoft/WinGet/Packages/Anthropic.ClaudeCode*/claude.exe"))
     for c in cands:
         if c.is_file():
             return str(c)
