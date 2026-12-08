@@ -46,6 +46,22 @@ def main():
                 break
             time.sleep(0.2)
     elif port_open(port):
+        # Laeuft schon: ggf. Update ueber die laufende Instanz einspielen, dann Browser oeffnen
+        try:
+            import json
+            import urllib.request
+            chk = json.loads(urllib.request.urlopen(url + "/api/update/check", timeout=10).read())
+            if chk.get("available"):
+                urllib.request.urlopen(urllib.request.Request(url + "/api/update/apply", method="POST"), timeout=180).read()
+                for _ in range(100):          # Neustart abwarten
+                    time.sleep(0.3)
+                    try:
+                        urllib.request.urlopen(url + "/api/version", timeout=2)
+                        break
+                    except Exception:
+                        pass
+        except Exception as e:
+            print("Update ueber laufende Instanz fehlgeschlagen:", e)
         webbrowser.open(url)
         return
     if "--no-update" not in sys.argv:
