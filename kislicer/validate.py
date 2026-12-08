@@ -56,6 +56,10 @@ class Trace:
             cmd = c.split()[0].upper()
             if cmd not in ("G0", "G1"):
                 self.commands.append(c)
+                if cmd == "G4":
+                    m = re.search(r"P(\d+)", c)
+                    if m:
+                        self.time_s += int(m.group(1)) / 1000.0
                 if cmd == "M82":
                     rel_e = False
                 elif cmd == "M83":
@@ -133,16 +137,78 @@ def _p95(vals):
     return v[int(0.95 * (len(v) - 1))]
 
 
+COOL_START = ";KISLICER_COOL_START"
+COOL_END = ";KISLICER_COOL_END"
+
+
+def split_cooling(lines):
+    """Trennt die Kuehlpausen-Bloecke ab und prueft sie.
+
+    Ein Block darf nur: hochfahren (max. 5 mm), ohne Extrusion fahren, warten (max. 30 s)
+    und muss genau dort enden, wo er angefangen hat. Liefert (Zeilen ohne Bloecke, Anzahl, Fehler).
+    """
+    rest, errors, n = [], [], 0
+    x = y = z = 0.0
+    inside = False
+    start = None
+    for raw in lines:
+        if raw.startswith(COOL_START):
+            if inside:
+                errors.append("verschachtelte Kühlpause")
+            inside, start, n = True, (x, y, z), n + 1
+            continue
+        if raw.startswith(COOL_END):
+            if not inside:
+                errors.append("Kühlpause ohne Anfang")
+            elif max(abs(x - start[0]), abs(y - start[1]), abs(z - start[2])) > 0.002:
+                errors.append(f"Kühlpause {n} endet nicht am Ausgangspunkt")
+            inside = False
+            continue
+        c = _code(raw)
+        if inside and c:
+            cmd = c.split()[0].upper()
+            if cmd == "G4":
+                m = re.search(r"P(\d+)", c)
+                if not m or int(m.group(1)) > 30000:
+                    errors.append(f"Kühlpause {n}: Wartezeit ungültig")
+                continue
+            if cmd != "G1":
+                errors.append(f"Kühlpause {n}: unerlaubter Befehl „{c[:30]}“")
+                continue
+            pp = dict((k, float(v)) for k, v in _PARAM.findall(c))
+            if "E" in pp:
+                errors.append(f"Kühlpause {n}: Extrusion in der Pause")
+            x, y, z = pp.get("X", x), pp.get("Y", y), pp.get("Z", z)
+            if z < start[2] - 0.002 or z > start[2] + 5.0:
+                errors.append(f"Kühlpause {n}: Höhe außerhalb von +0…5 mm")
+            continue
+        if not inside:
+            rest.append(raw)
+            if c and c.split()[0].upper() in ("G0", "G1"):
+                pp = dict((k, float(v)) for k, v in _PARAM.findall(c))
+                x, y, z = pp.get("X", x), pp.get("Y", y), pp.get("Z", z)
+    if inside:
+        errors.append("Kühlpause nicht abgeschlossen")
+    return rest, n, errors
+
+
 def validate(orig_lines, out_lines, machine: dict, printer_cfg: dict, mode: str,
              collisions: tuple | None = None, head_measured: bool = True,
              head_source: str | None = None) -> dict:
     zmax_speed = float(printer_cfg.get("max_z_speed", 10))
     a = Trace(orig_lines, zmax_speed)
-    b = Trace(out_lines, zmax_speed)
+    full = Trace(out_lines, zmax_speed)            # mit Kuehlpausen: Zeit, Bett, Hoehe
+    core, n_cool, cool_err = split_cooling(out_lines)
+    b = Trace(core, zmax_speed)                    # ohne Kuehlpausen: Vergleich mit dem Original
     checks = []
 
     def add(name, level, msg):
         checks.append({"name": name, "level": level, "msg": msg})
+
+    if n_cool or cool_err:
+        add("Kühlpausen", "fail" if cool_err else "ok",
+            "; ".join(sorted(set(cool_err)))[:200] if cool_err else
+            f"{n_cool} Kühlpausen, alle sauber (nur hochfahren, warten, zurück an dieselbe Stelle)")
 
     # 1) Befehle (Temperaturen, Luefter, Start-/End-G-Code ...) unveraendert
     if a.commands == b.commands:
@@ -176,10 +242,10 @@ def validate(orig_lines, out_lines, machine: dict, printer_cfg: dict, mode: str,
     bx = (min(p[0] for p in area), max(p[0] for p in area))
     by = (min(p[1] for p in area), max(p[1] for p in area))
     hmax = float(machine.get("printable_height", 250))
-    out_x = b.xy_min[0] < min(a.xy_min[0], bx[0]) - 1 or b.xy_max[0] > max(a.xy_max[0], bx[1]) + 1
-    out_y = b.xy_min[1] < min(a.xy_min[1], by[0]) - 1 or b.xy_max[1] > max(a.xy_max[1], by[1]) + 1
+    out_x = full.xy_min[0] < min(a.xy_min[0], bx[0]) - 1 or full.xy_max[0] > max(a.xy_max[0], bx[1]) + 1
+    out_y = full.xy_min[1] < min(a.xy_min[1], by[0]) - 1 or full.xy_max[1] > max(a.xy_max[1], by[1]) + 1
     if out_x or out_y:
-        add("Druckbereich", "fail", f"Bewegung außerhalb des Betts (X {b.xy_min[0]:.1f}…{b.xy_max[0]:.1f}, Y {b.xy_min[1]:.1f}…{b.xy_max[1]:.1f})")
+        add("Druckbereich", "fail", f"Bewegung außerhalb des Betts (X {full.xy_min[0]:.1f}…{full.xy_max[0]:.1f}, Y {full.xy_min[1]:.1f}…{full.xy_max[1]:.1f})")
     else:
         add("Druckbereich", "ok", "alle Bewegungen innerhalb des Druckbetts")
 
@@ -188,8 +254,8 @@ def validate(orig_lines, out_lines, machine: dict, printer_cfg: dict, mode: str,
         add("Düse über dem Bett", "fail", f"Düse würde auf {b.z_extr_min:.2f} mm ins Bett drücken")
     else:
         add("Düse über dem Bett", "ok", f"niedrigste Druckhöhe {b.z_extr_min:.2f} mm")
-    if b.z_max > hmax:
-        add("Maximale Höhe", "fail", f"Z {b.z_max:.1f} mm über der Maschinenhöhe ({hmax:g} mm)")
+    if full.z_max > hmax:
+        add("Maximale Höhe", "fail", f"Z {full.z_max:.1f} mm über der Maschinenhöhe ({hmax:g} mm)")
 
     # 7) Z-Spruenge waehrend des Druckens
     lim_dz = 0.6 if mode == "smooth_top" else 1.0
@@ -207,7 +273,7 @@ def validate(orig_lines, out_lines, machine: dict, printer_cfg: dict, mode: str,
         add("Extrusion pro mm", "ok", "keine Überextrusion")
 
     # 9) Druckzeit / Kriechen
-    ratio = b.time_s / max(a.time_s, 1.0)
+    ratio = full.time_s / max(a.time_s, 1.0)
     slow = b.slow_extr_len / max(b.extr_len, 1e-9) * 100
     lvl = "ok"
     # Kriechen (wie der Fehler in 1.3.3) erkennt man an sehr langsamen Extrusionsstrecken;
@@ -216,7 +282,7 @@ def validate(orig_lines, out_lines, machine: dict, printer_cfg: dict, mode: str,
         lvl = "fail"
     elif ratio > 2.0:
         lvl = "warn"
-    add("Druckzeit", lvl, f"ca. {_fmt_time(b.time_s)} (Original {_fmt_time(a.time_s)}, ×{ratio:.1f})"
+    add("Druckzeit", lvl, f"ca. {_fmt_time(full.time_s)} (Original {_fmt_time(a.time_s)}, ×{ratio:.1f})"
         + (f", {slow:.0f} % der Strecke unter 3 mm/s" if slow > 0.5 else ""))
 
     # 10) Schichten
@@ -238,5 +304,5 @@ def validate(orig_lines, out_lines, machine: dict, printer_cfg: dict, mode: str,
                 "Beim ersten Druck danebenstehen.")
 
     safe = all(c["level"] != "fail" for c in checks)
-    return {"safe": safe, "checks": checks, "time_s": round(b.time_s), "time": _fmt_time(b.time_s),
+    return {"safe": safe, "checks": checks, "time_s": round(full.time_s), "time": _fmt_time(full.time_s),
             "orig_time": _fmt_time(a.time_s)}

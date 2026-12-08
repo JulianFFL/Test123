@@ -556,3 +556,110 @@ def check_collisions(lines, head_profile, cell=0.5, chunk=150, directions=16, to
             zz = sz + (ez - sz) * t
             np.maximum.at(hm, (ix, iy), zz.astype(np.float32))
     return hits, worst, example
+
+
+# ---------------------------------------------------------------- Kuehlpausen
+COOL_START = ";KISLICER_COOL_START"
+COOL_END = ";KISLICER_COOL_END"
+_P = re.compile(r"([XYZEF])([-+]?(?:\d+\.?\d*|\.\d+))")
+
+
+def layer_times(lines, max_z_speed=10.0):
+    """Geschaetzte Zeit (s) jeder Schicht, Index = Nummer der ;LAYER_CHANGE-Zeile (0-basiert)."""
+    times, t = [], None
+    x = y = z = 0.0
+    f = 1500.0
+    for raw in lines:
+        if raw.startswith(";LAYER_CHANGE"):
+            if t is not None:
+                times.append(t)
+            t = 0.0
+            continue
+        c = raw.split(";", 1)[0].strip()
+        if not c.startswith(("G0", "G1")):
+            if c.startswith("G4") and t is not None:
+                m = re.search(r"P(\d+)", c)
+                if m:
+                    t += int(m.group(1)) / 1000.0
+            continue
+        p = {k: float(v) for k, v in _P.findall(c)}
+        if "F" in p:
+            f = p["F"]
+        nx, ny, nz = p.get("X", x), p.get("Y", y), p.get("Z", z)
+        d = math.dist((x, y, z), (nx, ny, nz))
+        if t is not None and d > 0:
+            v = f / 60.0
+            if abs(nz - z) > 1e-9:
+                v = min(v, max_z_speed * d / abs(nz - z))
+            t += d / max(v, 1e-3)
+        x, y, z = nx, ny, nz
+    if t is not None:
+        times.append(t)
+    return times
+
+
+def add_cooling_pauses(lines, min_time, bed_x, bed_y, max_z_speed=10.0, lift=3.0,
+                       skip_layers=3, max_pause=20.0, park_gap=12.0):
+    """Fuegt nach zu schnellen Schichten (kleine Spitzen) eine Kuehlpause ein.
+
+    Die Duese ist dann schon zurueckgezogen (nach BEFORE_LAYER_CHANGE). Ablauf:
+    hochfahren, neben das Teil fahren, warten, zurueck an dieselbe Stelle, runter.
+    Danach geht es exakt so weiter wie im Original.
+    Gibt (neue Zeilen, Liste der Pausen [(Schicht, Sekunden)]) zurueck.
+    """
+    if not min_time or min_time <= 0:
+        return lines, []
+    times = layer_times(lines, max_z_speed)
+    # Teil-Umriss aus allen Extrusionen
+    xs, ys = [], []
+    x = y = 0.0
+    started = False
+    for raw in lines:
+        if raw.startswith(";LAYER_CHANGE"):
+            started = True
+        c = raw.split(";", 1)[0].strip()
+        if not c.startswith("G1"):
+            continue
+        p = {k: float(v) for k, v in _P.findall(c)}
+        x, y = p.get("X", x), p.get("Y", y)
+        if started and p.get("E", 0) > 0:
+            xs.append(x); ys.append(y)
+    if not xs:
+        return lines, []
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    xc, yc = (x0 + x1) / 2, (y0 + y1) / 2
+    park = None
+    for px, py in ((x1 + park_gap, yc), (x0 - park_gap, yc), (xc, y1 + park_gap), (xc, y0 - park_gap)):
+        if bed_x[0] + 5 <= px <= bed_x[1] - 5 and bed_y[0] + 5 <= py <= bed_y[1] - 5:
+            park = (round(px, 3), round(py, 3))
+            break
+    if park is None:
+        return lines, []
+
+    out, pauses = [], []
+    layer = -1
+    x = y = z = 0.0
+    zf = _fmt(max_z_speed * 60 * 0.8, 3)
+    for raw in lines:
+        if raw.startswith(";LAYER_CHANGE"):
+            layer += 1
+        if raw.startswith("; AFTER_LAYER_CHANGE") and layer >= 1:
+            prev = layer - 1                     # die gerade fertige Schicht
+            t = times[prev] if prev < len(times) else min_time
+            wait = min(min_time - t, max_pause)
+            if prev >= skip_layers and wait >= 1.5:
+                ztop = z + lift
+                out += [f"{COOL_START} Schicht {prev + 1}: {t:.1f} s gedruckt, {wait:.1f} s Pause",
+                        f"G1 Z{_fmt(ztop)} F{zf}",
+                        f"G1 X{_fmt(park[0])} Y{_fmt(park[1])} F12000",
+                        f"G4 P{int(wait * 1000)}",
+                        f"G1 X{_fmt(x)} Y{_fmt(y)} F12000",
+                        f"G1 Z{_fmt(z)} F{zf}",
+                        COOL_END]
+                pauses.append((prev + 1, round(wait, 1)))
+        out.append(raw)
+        c = raw.split(";", 1)[0].strip()
+        if c.startswith(("G0", "G1")):
+            p = {k: float(v) for k, v in _P.findall(c)}
+            x, y, z = p.get("X", x), p.get("Y", y), p.get("Z", z)
+    return out, pauses
