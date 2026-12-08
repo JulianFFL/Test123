@@ -213,8 +213,9 @@ def plan_fallback(goal: str, analysis: dict, printer: dict) -> dict:
         steep_in = analysis["steile_ueberhaenge_nach_innen_mm2"]
         max_cone = G.max_cone_angle(printer["head_profile"])
         if steep_out + steep_in > 50 and max_cone < 10:
-            why.append(f"Steile Überhänge: der Druckkopf erlaubt nur {max_cone:.0f}° Kegel, "
-                       "das bringt zu wenig. Besser Support einschalten.")
+            why.append(f"Steile Überhänge: der Druckkopf erlaubt nur {max_cone:.0f}° Kegel, das bringt zu wenig. "
+                       "Support bleibt wie gewünscht aus, steile Stellen können aber durchhängen. "
+                       "Wenn sie sauber werden sollen, Support einschalten.")
         elif steep_out + steep_in > 50:
             plan.update(nonplanar_mode="conical", cone_angle=math.floor(G.max_cone_angle(printer["head_profile"]) * 2) / 2,
                         cone_direction="outward" if steep_out >= steep_in else "inward")
