@@ -157,6 +157,10 @@ def slice_job(job: Path, mesh: trimesh.Trimesh, printer_key: str, filament_label
             out, st = G.smooth_top(lines, mesh, off)
             if st.moves_modified == 0:
                 warnings.append("Keine Oberseiten-Linien angepasst (keine gewölbten Oberseiten gefunden).")
+            elif max(st.max_lift, -st.min_lift) < 0.08:
+                result["info"] = (f"Glatte Oberseiten: Die Düse wird höchstens {max(st.max_lift, -st.min_lift):.2f} mm "
+                                  "angepasst. Bei diesem Modell sieht man davon praktisch nichts, "
+                                  "es druckt fast wie normal.")
         else:
             out, st = lines, G.Stats()
 

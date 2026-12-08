@@ -324,7 +324,19 @@ const FIELDS = [
 function renderPlan(p) {
   const pr = info.printers[$('#printer').value];
   const src = { 'claude-code': 'Claude Code', 'claude-api': 'Claude API', regeln: 'Regeln' }[p._quelle] || '';
-  $('#why').innerHTML = `<div class="note">${src ? `<b style="color:var(--accent2)">${src}:</b> ` : ''}${esc(p.explanation)}</div>` + (p.warnings ? `<div class="note warn">${esc(p.warnings)}</div>` : '');
+  let wh = '';
+  if (p._quelle === 'regeln') {
+    const known = Object.values(p._bekannte_stichwoerter || {}).flat();
+    const hits = p._stichwoerter || [];
+    wh += `<div class="note warn"><b>⚠️ Ohne KI – nur Stichwörter.</b> ${p.warnings ? esc(p.warnings) + ' ' : ''}Der Slicer hat deinen Text nicht verstanden, sondern nur nach bestimmten Wörtern gesucht. Das Modell hat sich niemand angeschaut.
+      <div style="margin-top:6px">Erkannt: ${hits.length ? hits.map(w => `<b>„${esc(w)}“</b>`).join(', ') : '<i>kein Stichwort</i>'}</div>
+      <div style="margin-top:4px;font-size:11.5px;color:var(--muted)">Bekannte Wörter: ${known.map(esc).join(', ')}</div></div>`;
+    wh += `<div class="note"><b style="color:var(--accent2)">Regeln:</b> ${esc(p.explanation)}</div>`;
+  } else {
+    wh += `<div class="note">${src ? `<b style="color:var(--accent2)">${src}:</b> ` : ''}${esc(p.explanation)}</div>` + (p.warnings ? `<div class="note warn">${esc(p.warnings)}</div>` : '');
+  }
+  if (p._nichtplanar_info) wh += `<div class="note">ℹ️ ${esc(p._nichtplanar_info)}</div>`;
+  $('#why').innerHTML = wh;
   let h = '<div class="grid2">';
   for (const [k, label, t, o] of FIELDS) {
     if (t === 'chk') continue;
@@ -383,6 +395,7 @@ $('#sliceBtn').onclick = async () => {
     const icon = { ok: '<span style="color:var(--accent)">✓</span>', warn: '<span style="color:var(--warn)">!</span>', fail: '<span style="color:var(--bad)">✗</span>' };
     h += `<details ${v.safe ? '' : 'open'} style="margin-top:8px"><summary style="cursor:pointer;font-size:12.5px">${v.safe ? '🛡️ Sicherheitsprüfung bestanden' : '⛔ Sicherheitsprüfung NICHT bestanden'} (${nOk}/${v.checks.length})${v.time ? ' · geschätzte Druckzeit ' + esc(v.time) : ''}</summary>
       <div style="font-size:12px;margin-top:6px;display:grid;gap:3px">${v.checks.map(c => `<div>${icon[c.level]} <b>${esc(c.name)}</b>: ${esc(c.msg)}</div>`).join('')}</div></details>`;
+    if (r.info) h += `<div class="note">ℹ️ ${esc(r.info)}</div>`;
     for (const w of r.warnings || []) h += `<div class="note warn">${esc(w)}</div>`;
     if (!v.safe) {
       h += `<div class="note err">Der nicht-planare G-Code ist gesperrt, damit dein Drucker nichts Falsches macht. Du kannst sicher normal (planar) slicen.</div>

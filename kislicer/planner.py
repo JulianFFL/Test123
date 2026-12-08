@@ -187,6 +187,15 @@ def plan_with_claude_code(goal: str, printer: dict, filament_label: str, base_pr
     return plan
 
 
+# Woerter, auf die die Regeln (ohne KI) reagieren
+STICHWOERTER = {
+    "stabil": ("stabil", "fest", "stark", "belast", "robust"),
+    "schick": ("schön", "schoen", "schick", "optik", "glatt", "sauber"),
+    "schnell": ("schnell", "fix", "eilig"),
+    "ohne support": ("ohne support", "kein support", "ohne stütz", "überhang", "ueberhang"),
+}
+
+
 def plan_fallback(goal: str, analysis: dict, printer: dict) -> dict:
     """Einfache Regeln, falls kein API-Key da ist."""
     g = goal.lower()
@@ -194,34 +203,42 @@ def plan_fallback(goal: str, analysis: dict, printer: dict) -> dict:
             "sparse_infill_density": 15, "sparse_infill_pattern": "crosshatch", "outer_wall_speed": 200,
             "enable_support": False, "nonplanar_mode": "none", "_quelle": "regeln"}
     why = []
-    if any(w in g for w in ("stabil", "fest", "stark", "belast", "robust")):
+    found = []
+
+    def hit(words):
+        m = [w for w in words if w in g]
+        found.extend(m)
+        return bool(m)
+
+    if hit(STICHWOERTER["stabil"]):
         plan.update(wall_loops=5, sparse_infill_density=35, sparse_infill_pattern="gyroid",
                     outer_wall_speed=120, top_shell_layers=6, bottom_shell_layers=5)
         why.append("Für Stabilität: 5 Wände, 35 % Gyroid, langsamere Außenwand.")
-    if any(w in g for w in ("schön", "schoen", "schick", "optik", "glatt", "sauber")):
+    if hit(STICHWOERTER["schick"]):
         plan.update(layer_height=0.12, outer_wall_speed=80, seam_position="back")
         why.append("Für die Optik: 0,12 mm Schichten, langsame Außenwand, Naht hinten.")
         if analysis["gewoelbte_oberseiten_mm2"] > 0.15 * analysis["oberflaeche_gesamt_mm2"]:
             plan["nonplanar_mode"] = "smooth_top"
             why.append("Gewölbte Oberseiten werden nicht-planar geglättet.")
-    if any(w in g for w in ("schnell", "fix", "eilig")):
+    if hit(STICHWOERTER["schnell"]):
         plan.update(layer_height=0.28, sparse_infill_density=10, outer_wall_speed=250)
         why.append("Für Tempo: 0,28 mm Schichten und wenig Füllung.")
-    if any(w in g for w in ("ohne support", "kein support", "ohne stütz", "überhang", "ueberhang")):
+    if hit(STICHWOERTER["ohne support"]):
         plan.update(enable_support=False, extra_perimeters_on_overhangs=True, overhang_reverse=True)
         steep_out = analysis["steile_ueberhaenge_nach_aussen_mm2"]
         steep_in = analysis["steile_ueberhaenge_nach_innen_mm2"]
         max_cone = G.max_cone_angle(printer["head_profile"])
         if steep_out + steep_in > 50 and max_cone < 10:
-            why.append(f"Steile Überhänge: der Druckkopf erlaubt nur {max_cone:.0f}° Kegel, das bringt zu wenig. "
-                       "Support bleibt wie gewünscht aus, steile Stellen können aber durchhängen. "
-                       "Wenn sie sauber werden sollen, Support einschalten.")
+            why.append("Steile Überhänge: Support bleibt wie gewünscht aus, steile Stellen können aber "
+                       "durchhängen. Wenn sie sauber werden sollen, Support einschalten.")
         elif steep_out + steep_in > 50:
             plan.update(nonplanar_mode="conical", cone_angle=math.floor(G.max_cone_angle(printer["head_profile"]) * 2) / 2,
                         cone_direction="outward" if steep_out >= steep_in else "inward")
             why.append("Steile Überhänge: konisches Slicing statt Support.")
-    plan["explanation"] = " ".join(why) or "Standardeinstellungen."
-    plan["warnings"] = "Ohne API-Key nur einfache Regeln. Für echte KI-Einstellungen ANTHROPIC_API_KEY setzen."
+    plan["explanation"] = " ".join(why) or "Kein Stichwort erkannt, deshalb Standardeinstellungen."
+    plan["_stichwoerter"] = found
+    plan["_bekannte_stichwoerter"] = {k: list(v) for k, v in STICHWOERTER.items()}
+    plan["warnings"] = ""
     return plan
 
 

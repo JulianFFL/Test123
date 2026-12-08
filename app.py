@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import time
@@ -257,6 +258,16 @@ class PlanReq(BaseModel):
     goal: str
 
 
+def _nonplanar_info(p: dict, ana: dict, printer: dict) -> None:
+    """Erklaert, warum (nicht) nicht-planar gedruckt wird."""
+    steep = ana.get("steile_ueberhaenge_nach_aussen_mm2", 0) + ana.get("steile_ueberhaenge_nach_innen_mm2", 0)
+    cone = G.max_cone_angle(printer["head_profile"])
+    if p.get("nonplanar_mode", "none") != "conical" and steep > 50 and cone < 10:
+        p["_nichtplanar_info"] = (f"Konisch (für Überhänge) geht auf dem {printer['name']} nicht: Die Lüfterdüsen "
+                                  f"hängen so tief, dass nur {cone:.0f}° Kegel sicher sind. Die Überhänge werden "
+                                  "deshalb normal gedruckt.")
+
+
 @app.post("/api/plan")
 def plan(req: PlanReq):
     d = job_dir(req.job_id)
@@ -271,11 +282,25 @@ def plan(req: PlanReq):
             p = P.plan_with_claude(req.goal, printer, req.filament, base_process(req.printer), ana, cfg["model"])
         else:
             p = P.plan_fallback(req.goal, ana, printer)
-            p["warnings"] = "Keine KI eingerichtet, es wurden einfache Regeln benutzt. In den Einstellungen (⚙) Claude Code verbinden."
+            p["warnings"] = "Keine KI eingerichtet. In den Einstellungen (⚙) Claude Code verbinden."
     except Exception as e:
         traceback.print_exc()
         p = P.plan_fallback(req.goal, ana, printer)
-        p["warnings"] = f"{e} Es wurden einfache Regeln benutzt."
+        msg = str(e)
+        if "limit" in msg.lower():
+            m = re.search(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", msg, re.I)
+            when = ""
+            if m:
+                hh, mm = int(m.group(1)), m.group(2) or "00"
+                if (m.group(3) or "").lower() == "pm" and hh < 12:
+                    hh += 12
+                if (m.group(3) or "").lower() == "am" and hh == 12:
+                    hh = 0
+                when = f" (wieder frei um {hh}:{mm} Uhr)"
+            p["warnings"] = f"Dein Claude-Limit ist gerade aufgebraucht{when}."
+        else:
+            p["warnings"] = msg
+    _nonplanar_info(p, ana, printer)
     (d / "plan.json").write_text(json.dumps(p, indent=1, ensure_ascii=False), encoding="utf-8")
     return p
 
