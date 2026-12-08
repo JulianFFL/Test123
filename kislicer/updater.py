@@ -22,14 +22,15 @@ import requests
 from .config import DATA, ROOT
 
 STATE = DATA / "installed.json"
-GH_API = os.environ.get("KISLICER_GH_API", "https://api.github.com")
+# raw/codeload statt api.github.com: die API erlaubt ohne Anmeldung nur ~60 Abfragen pro Stunde
+GH_RAW = os.environ.get("KISLICER_GH_RAW", "https://raw.githubusercontent.com")
 GH_ZIP = os.environ.get("KISLICER_GH_ZIP", "https://codeload.github.com")
 KEEP = {".venv", "data", "jobs", ".env", "config.json", "cloud_token.json", "__pycache__"}
 
 
 def repo_info() -> dict:
     try:
-        return json.loads((ROOT / "update.json").read_text(encoding="utf-8"))
+        return json.loads((ROOT / "update.json").read_text(encoding="utf-8-sig"))
     except Exception:
         return {}
 
@@ -41,30 +42,39 @@ def version() -> str:
         return "?"
 
 
-def installed_sha() -> str | None:
+def _vtuple(v: str):
     try:
-        return json.loads(STATE.read_text(encoding="utf-8-sig")).get("sha")
+        return tuple(int(x) for x in v.strip().split("."))
+    except Exception:
+        return (0,)
+
+
+def installed_sha() -> str | None:
+    """Kompatibilitaet: frueher wurde der Commit gespeichert; jetzt die Version."""
+    try:
+        d = json.loads(STATE.read_text(encoding="utf-8-sig"))
+        return d.get("version") or d.get("sha")
     except Exception:
         return None
 
 
-def latest_sha(timeout=6) -> str | None:
+def latest_version(timeout=8) -> str | None:
     r = repo_info()
     if not r.get("repo"):
         return None
-    url = f"{GH_API}/repos/{r['repo']}/commits/{r.get('branch', 'main')}"
-    resp = requests.get(url, timeout=timeout, headers={"Accept": "application/vnd.github+json"})
+    url = f"{GH_RAW}/{r['repo']}/{r.get('branch', 'main')}/VERSION"
+    resp = requests.get(url, timeout=timeout, headers={"Cache-Control": "no-cache"})
     resp.raise_for_status()
-    return resp.json()["sha"]
+    return resp.text.strip()
 
 
-def check(timeout=6) -> dict:
-    cur = installed_sha()
+def check(timeout=8) -> dict:
+    cur = version()
     try:
-        new = latest_sha(timeout)
+        new = latest_version(timeout)
     except Exception as e:
-        return {"available": False, "error": str(e), "version": version(), "installed": cur}
-    return {"available": bool(new and new != cur), "latest": new, "installed": cur, "version": version()}
+        return {"available": False, "error": str(e), "version": cur}
+    return {"available": bool(new and _vtuple(new) > _vtuple(cur)), "latest": new, "version": cur}
 
 
 def _req_hash(root: Path) -> str:
@@ -75,19 +85,20 @@ def _req_hash(root: Path) -> str:
 def apply(sha: str | None = None, log=print) -> bool:
     """Neueste Version herunterladen und den Programmordner ersetzen. True = aktualisiert."""
     r = repo_info()
-    sha = sha or latest_sha()
-    if not sha or sha == installed_sha():
+    new = latest_version()
+    if not new or _vtuple(new) <= _vtuple(version()):
         return False
-    log(f"Lade Update {sha[:7]} …")
-    url = f"{GH_ZIP}/{r['repo']}/zip/{sha}"
-    data = requests.get(url, timeout=120).content
+    log(f"Lade Update {new} …")
+    url = f"{GH_ZIP}/{r['repo']}/zip/refs/heads/{r.get('branch', 'main')}"
+    resp = requests.get(url, timeout=120)
+    resp.raise_for_status()
     old_req = _req_hash(ROOT)
     with tempfile.TemporaryDirectory() as tmp:
-        zipfile.ZipFile(io.BytesIO(data)).extractall(tmp)
-        src = next(Path(tmp).iterdir())          # <repo>-<sha>/
+        zipfile.ZipFile(io.BytesIO(resp.content)).extractall(tmp)
+        src = next(Path(tmp).iterdir())          # <repo>-<branch>/
         if not (src / "app.py").exists():
             raise RuntimeError("Update-Paket unvollständig (app.py fehlt)")
-        # alten Code entfernen (Nutzerdaten bleiben)
+        got = (src / "VERSION").read_text(encoding="utf-8").strip() if (src / "VERSION").exists() else "?"
         for item in ROOT.iterdir():
             if item.name in KEEP:
                 continue
@@ -110,6 +121,6 @@ def apply(sha: str | None = None, log=print) -> bool:
         py = sys.executable.replace("pythonw.exe", "python.exe")
         subprocess.run([py, "-m", "pip", "install", "--disable-pip-version-check", "-q", "-r",
                         str(ROOT / "requirements.txt")], creationflags=flags, check=False)
-    STATE.write_text(json.dumps({"sha": sha}), encoding="utf-8")
-    log("Update installiert.")
+    STATE.write_text(json.dumps({"version": got}), encoding="utf-8")
+    log(f"Update {got} installiert.")
     return True

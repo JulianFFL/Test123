@@ -108,9 +108,8 @@ try {
 
     # ---------------------------------------------------------------- Programm laden
     Step 'KI-Slicer herunterladen'
-    $sha = (Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$Repo/commits/$Branch").sha
-    $zip = Join-Path $env:TEMP "ki-slicer-$($sha.Substring(0,7)).zip"
-    Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/$Repo/zip/$sha" -OutFile $zip
+    $zip = Join-Path $env:TEMP "ki-slicer-$([guid]::NewGuid().ToString('N')).zip"
+    Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/$Repo/zip/refs/heads/$Branch" -OutFile $zip
     $tmp = Join-Path $env:TEMP "ki-slicer-extract-$([guid]::NewGuid().ToString('N'))"
     Expand-Archive -Path $zip -DestinationPath $tmp -Force
     $src = Get-ChildItem $tmp | Select-Object -First 1
@@ -118,7 +117,8 @@ try {
     if (Test-Path $AppDir) { Remove-Item $AppDir -Recurse -Force }
     Copy-Item $src.FullName $AppDir -Recurse
     Remove-Item $tmp -Recurse -Force; Remove-Item $zip -Force
-    Ok "Version $((Get-Content (Join-Path $AppDir 'VERSION')).Trim()) ($($sha.Substring(0,7)))"
+    $ver = (Get-Content (Join-Path $AppDir 'VERSION')).Trim()
+    Ok "Version $ver"
 
     # ---------------------------------------------------------------- Pakete
     Step 'Programmumgebung einrichten (beim ersten Mal ein paar Minuten)'
@@ -136,7 +136,7 @@ try {
     if (Test-Path $setFile) { (Get-Content $setFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $set[$_.Name] = $_.Value } }
     if ($orca -and -not $set['orca_path']) { $set['orca_path'] = $orca }
     Write-Utf8 $setFile ($set | ConvertTo-Json)
-    Write-Utf8 (Join-Path $Data 'installed.json') (@{ sha = $sha } | ConvertTo-Json)
+    Write-Utf8 (Join-Path $Data 'installed.json') (@{ version = $ver } | ConvertTo-Json)
 
     # ---------------------------------------------------------------- Verknuepfungen
     Step 'Desktop-Symbol anlegen'

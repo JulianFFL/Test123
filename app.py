@@ -187,7 +187,7 @@ from kislicer import updater as U  # noqa: E402
 
 @app.get("/api/version")
 def version_info():
-    return {"version": U.version(), "sha": (U.installed_sha() or "")[:7], "repo": U.repo_info().get("repo")}
+    return {"version": U.version(), "sha": "", "repo": U.repo_info().get("repo")}
 
 
 @app.get("/api/update/check")
