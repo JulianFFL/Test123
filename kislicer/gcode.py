@@ -24,7 +24,9 @@ _PARAM = re.compile(r"([XYZEF])(" + _NUM + ")")
 
 
 def _fmt(v: float, nd: int = 3) -> str:
-    s = f"{v:.{nd}f}".rstrip("0").rstrip(".")
+    s = f"{v:.{nd}f}"
+    if "." in s:                      # nur Nachkommastellen kuerzen (sonst wird aus F18000 -> F18!)
+        s = s.rstrip("0").rstrip(".")
     return "0" if s in ("-0", "") else s
 
 
@@ -59,6 +61,8 @@ class _State:
         self.layer_h = 0.2
         self.type = ""
         self.in_layers = False
+        self.has_x = self.has_y = False   # Position nach Start-G-Code (z.B. G9111) unbekannt
+        self.prev_known = False
 
 
 def _find_tail(lines) -> int:
@@ -185,6 +189,7 @@ def _walk(lines, handler, stats: Stats, tail_safe_z=None):
             continue
         elif cmd == "G28":
             w.oz = None
+            st.has_x = st.has_y = False
 
         if cmd not in ("G0", "G1"):
             w.raw(s)
@@ -202,9 +207,12 @@ def _walk(lines, handler, stats: Stats, tail_safe_z=None):
                 st.e_abs = p["E"]
                 w.oe = p["E"]
             continue
+        st.prev_known = st.has_x and st.has_y
         st.x = p.get("X", st.x)
         st.y = p.get("Y", st.y)
         st.z = p.get("Z", st.z)
+        st.has_x = st.has_x or "X" in p
+        st.has_y = st.has_y or "Y" in p
         # E als Delta
         if "E" in p:
             if st.rel_e:
@@ -281,7 +289,7 @@ def smooth_top(lines, mesh, offset_xy, max_lift_frac=0.6, min_lift_frac=-0.5, st
         return np.where(ok, res, z)
 
     def handler(w, st, p, x0, y0, z0, s):
-        if st.type not in types or p["dE"] <= 0 or not ("X" in p or "Y" in p) or "Z" in p:
+        if st.type not in types or p["dE"] <= 0 or not ("X" in p or "Y" in p) or "Z" in p or not st.prev_known:
             return False
         x1, y1 = st.x, st.y
         L = math.hypot(x1 - x0, y1 - y0)
@@ -360,9 +368,16 @@ def conical_back(lines, cone: ConeParams, offset_xy, first_layer_h=0.2):
                 return True
             return False
         x1, y1, z1 = st.x, st.y, st.z
+        travel = p["dE"] <= 0
+        if not st.prev_known:
+            # Startposition unbekannt: in der aktuellen Hoehe hinfahren, dann auf die Kegelhoehe absenken
+            w.move(x1, y1, None, p["dE"] if "E" in p else None, p.get("F"))
+            z = max(back(x1, y1, z1), zmin)
+            w.move(z=z)
+            stats.moves_modified += 1
+            return True
         L = math.hypot(x1 - x0, y1 - y0)
         n = max(1, int(math.ceil(L / cone.step)))
-        travel = p["dE"] <= 0
         for k in range(1, n + 1):
             f = k / n
             xx = x0 + (x1 - x0) * f

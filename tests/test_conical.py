@@ -40,3 +40,10 @@ print('max safe angle for head', round(G.max_cone_angle(head), 1))
 print('collisions conical (hits, worst, ex):', G.check_collisions(out, head))
 print('collisions planar transformed-space:', G.check_collisions(slice_mesh(part, 0.2, offset=(125,125)), head))
 open('/tmp/cone_out.gcode', 'w').write('\n'.join(out))
+
+# Regression: Vorschuebe muessen unveraendert bleiben (Bug in 1.3.3: F18000 -> F18)
+import re as _re
+fin = sorted(set(_re.findall(r" F(\d+)", "\n".join(lines))))
+fout = sorted(set(_re.findall(r" F(\d+)", "\n".join(out))))
+assert set(fout) <= set(fin), (fin, fout)
+print("feedrates preserved:", fin == fout or set(fout) <= set(fin))
