@@ -143,7 +143,7 @@ class _Writer:
                 self.oe += e
                 parts.append("E" + _fmt(self.oe, 5))
         if f is not None:
-            parts.append("F" + _fmt(f, 0))
+            parts.append("F" + _fmt(f, 3))
         if len(parts) == 1:
             return
         self.out.append(" ".join(parts) + (" ;" + comment if comment else ""))

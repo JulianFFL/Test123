@@ -299,7 +299,8 @@ def do_slice(req: SliceReq):
         traceback.print_exc()
         return JSONResponse({"error": str(e)}, status_code=500)
     try:
-        O.add_thumbnail(d / "result.gcode", mesh)
+        if res.get("safe"):
+            O.add_thumbnail(d / "result.gcode", mesh)
     except Exception as e:
         res.setdefault("warnings", []).append(f"Vorschaubild konnte nicht erzeugt werden: {e}")
     (d / "slice.json").write_text(json.dumps({"printer": req.printer, "filament": req.filament}), encoding="utf-8")
@@ -313,10 +314,14 @@ def do_slice(req: SliceReq):
 @app.get("/api/jobs/{job_id}/download")
 def download(job_id: str):
     d = job_dir(job_id)
-    f = d / "result.gcode"
-    if not f.exists():
-        raise HTTPException(404, "Noch kein G-Code")
-    return FileResponse(f, filename=_nice_name(d))
+    _require_safe(d)
+    return FileResponse(d / "result.gcode", filename=_nice_name(d))
+
+
+def _require_safe(d: Path):
+    v = _read(d, "validation.json")
+    if not v.get("safe") or not (d / "result.gcode").exists():
+        raise HTTPException(409, "Dieser G-Code hat die Sicherheitsprüfung nicht bestanden und ist gesperrt.")
 
 
 def _read(d: Path, name: str) -> dict:
@@ -335,9 +340,8 @@ def _output_dir() -> Path:
 
 # --------------------------------------------------------------------------- Stufe 1: Cloud-Uebergabe
 def _handoff(d: Path, open_windows=True) -> dict:
+    _require_safe(d)
     f = d / "result.gcode"
-    if not f.exists():
-        raise HTTPException(404, "Noch kein G-Code")
     dst = O.export(f, _output_dir(), _nice_name(d))
     if open_windows:
         O.show_in_explorer(dst)
@@ -421,6 +425,7 @@ class SendReq(BaseModel):
 @app.post("/api/jobs/{job_id}/send")
 def send(job_id: str, req: SendReq):
     d = job_dir(job_id)
+    _require_safe(d)
     if not req.bed_clear:
         raise HTTPException(400, "Bitte bestätigen, dass das Druckbett frei ist.")
     steps = []

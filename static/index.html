@@ -372,26 +372,35 @@ $('#sliceBtn').onclick = async () => {
     const st = r.stats || {};
     let h = `<div class="kv">
       <span>Modus</span><span>${{ none: 'normal', smooth_top: 'glatte Oberseiten', conical: 'konisch ' + (r.cone_angle ?? '') + '°' }[r.mode]}</span>
-      ${r.orca_estimate ? `<span>Zeit (Orca)</span><span>${esc(r.orca_estimate)}</span>` : ''}
+      ${r.validation && r.validation.time ? `<span>Druckzeit (geschätzt)</span><span>${esc(r.validation.time)}</span>` : (r.orca_estimate ? `<span>Zeit (Orca)</span><span>${esc(r.orca_estimate)}</span>` : '')}
       ${r.filament_g ? `<span>Filament</span><span>${esc(r.filament_g)} g</span>` : ''}
       ${r.mode !== 'none' ? `<span>Angepasste Bewegungen</span><span>${(st.moves_modified || 0).toLocaleString('de')}</span>` : ''}
       ${r.mode === 'smooth_top' ? `<span>Anhebung</span><span>${(+st.min_lift).toFixed(2)} … +${(+st.max_lift).toFixed(2)} mm</span>` : ''}
       ${r.collisions ? `<span>Kollisionsprüfung</span><span style="color:${r.collisions.treffer ? 'var(--bad)' : 'var(--accent)'}">${r.collisions.treffer ? r.collisions.treffer + ' Treffer' : 'ok'}</span>` : ''}
       <span>Dauer</span><span>${r.seconds} s</span></div>`;
+    const v = r.validation || { checks: [], safe: true };
+    const nOk = v.checks.filter(c => c.level === 'ok').length;
+    const icon = { ok: '<span style="color:var(--accent)">✓</span>', warn: '<span style="color:var(--warn)">!</span>', fail: '<span style="color:var(--bad)">✗</span>' };
+    h += `<details ${v.safe ? '' : 'open'} style="margin-top:8px"><summary style="cursor:pointer;font-size:12.5px">${v.safe ? '🛡️ Sicherheitsprüfung bestanden' : '⛔ Sicherheitsprüfung NICHT bestanden'} (${nOk}/${v.checks.length})${v.time ? ' · geschätzte Druckzeit ' + esc(v.time) : ''}</summary>
+      <div style="font-size:12px;margin-top:6px;display:grid;gap:3px">${v.checks.map(c => `<div>${icon[c.level]} <b>${esc(c.name)}</b>: ${esc(c.msg)}</div>`).join('')}</div></details>`;
     for (const w of r.warnings || []) h += `<div class="note warn">${esc(w)}</div>`;
-    h += `<div style="font-size:12px;color:var(--muted);margin-top:8px">Datei: ${esc(r.filename)}</div>
-      <div class="btnrow"><button class="btn2 pri" id="handoffBtn">☁ In Cloud hochladen</button><a class="btn2" href="${r.download}">Herunterladen</a></div>
-      <div id="handoffRes"></div>
-      <div class="send" id="send"></div>`;
+    if (!v.safe) {
+      h += `<div class="note err">Der nicht-planare G-Code ist gesperrt, damit dein Drucker nichts Falsches macht. Du kannst sicher normal (planar) slicen.</div>
+        <button class="main" id="planarBtn">Ohne nicht-planar neu slicen</button>`;
+      $('#res').innerHTML = h;
+      $('#planarBtn').onclick = () => { $('[data-k=nonplanar_mode]').value = 'none'; $('[data-k=nonplanar_mode]').dispatchEvent(new Event('change')); $('#sliceBtn').click(); };
+      showPaths(r.preview, bedW0(), bedW0());
+      busy(b, false); return;
+    }
     $('#res').innerHTML = h;
     $('#handoffBtn').onclick = handoff;
     renderSend();
-    const bedW = $('#printer').value === 'kobra3_v2' ? 255 : 250;
-    showPaths(r.preview, bedW, bedW);
+    showPaths(r.preview, bedW0(), bedW0());
   } catch (e) { $('#res').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
   busy(b, false);
 };
 
+function bedW0() { return $('#printer').value === 'kobra3_v2' ? 255 : 250; }
 // ---------------------------------------------------------------- Cloud
 let cloud = null, poll = null;
 async function handoff() {

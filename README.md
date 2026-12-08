@@ -88,6 +88,22 @@ So misst du nach (Drucker aus, Düse kalt):
 Daraus berechnet das Programm den größten sicheren Kegelwinkel. Mit den Standardwerten
 sind das 17,7°. Diese Werte sind vorsichtig geschätzt und **nicht gemessen**.
 
+## Sicherheitsprüfung
+
+Jeder G-Code wird vor der Freigabe mit dem Original von OrcaSlicer verglichen. Geprüft werden:
+
+- **Steuerbefehle:** Temperaturen, Lüfter, Start- und End-G-Code müssen unverändert sein.
+- **Geschwindigkeiten:** Es dürfen keine neuen Geschwindigkeiten auftauchen. Genau daran wäre der Fehler aus 1.3.3 sofort aufgefallen.
+- **Filamentmenge und Rückzüge**
+- **Bett und Höhe:** keine Bewegung außerhalb des Betts, die Düse nie ins Bett, nie über die Maschinenhöhe.
+- **Druckverlauf:** keine Höhensprünge beim Drucken, keine Überextrusion.
+- **Druckzeit:** wird realistisch geschätzt, mit Bremse der Z-Achse. Kriecht der Drucker, schlägt die Prüfung an.
+- **Kollision mit dem Druckkopf**
+
+Fällt **eine** Prüfung durch, wird der G-Code gesperrt. Dann gibt es keinen Download, keine Cloud und keinen Druck.
+Stattdessen bietet der KI-Slicer an, ohne nicht-planar neu zu slicen. Die Tests in `tests/test_validate.py`
+bauen absichtlich kaputte G-Codes aus einem echten Orca-Druck und prüfen, dass jeder davon gesperrt wird.
+
 ## Ehrliche Hinweise
 
 - **Erst klein testen.** Fang mit einem kleinen Teil an und bleib beim ersten nicht-planaren Druck daneben stehen, die Hand nah am Not-Aus.

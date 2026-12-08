@@ -160,20 +160,35 @@ def slice_job(job: Path, mesh: trimesh.Trimesh, printer_key: str, filament_label
         else:
             out, st = lines, G.Stats()
 
+    collisions = None
     if mode != "none":
         log("Kollisionsprüfung mit dem Druckkopf …")
         hits, worst, ex = G.check_collisions(out, pcfg["head_profile"])
+        collisions = (hits, worst, ex)
         result["collisions"] = {"treffer": hits, "max_mm": round(worst, 2), "beispiel": ex}
-        if hits:
-            warnings.append(f"ACHTUNG: {hits} mögliche Kollisionen mit dem Druckkopf (bis {worst:.2f} mm). "
-                            "Kegelwinkel verkleinern oder Druckkopf-Profil prüfen.")
         out = ["; Nachbearbeitet mit KI-Slicer, Modus: " + mode] + out
+    log("Sicherheitsprüfung …")
+    from . import validate as V
+    from .config import DEFAULTS
+    default_head = DEFAULTS["printers"].get(printer_key, {}).get("head_profile")
+    check = V.validate(lines, out, machine, pcfg, mode, collisions,
+                       head_measured=pcfg.get("head_profile") != default_head)
+    result["validation"] = check
+    (job / "validation.json").write_text(json.dumps(check, ensure_ascii=False, indent=1), encoding="utf-8")
     final = job / "result.gcode"
-    final.write_text("\n".join(out) + "\n", encoding="utf-8")
+    blocked = job / "result_gesperrt.gcode"
+    for f in (final, blocked):
+        f.unlink(missing_ok=True)
+    if check["safe"]:
+        final.write_text("\n".join(out) + "\n", encoding="utf-8")
+    else:
+        # zur Fehlersuche aufheben, aber NICHT freigeben
+        blocked.write_text("\n".join(out) + "\n", encoding="utf-8")
+        warnings.insert(0, "Sicherheitsprüfung fehlgeschlagen: Dieser G-Code wird nicht freigegeben.")
     est = next((l for l in lines if "estimated printing time" in l.lower()), "")
     fil = next((l for l in lines if l.startswith("; filament used [g]") or l.startswith("; total filament used [g]")), "")
     result.update({
-        "gcode": str(final), "stats": st.as_dict(), "warnings": warnings,
+        "gcode": str(final), "stats": st.as_dict(), "warnings": warnings, "safe": check["safe"],
         "orca_estimate": est.split("=", 1)[-1].strip() if est else "",
         "filament_g": fil.split("=", 1)[-1].strip() if fil else "",
         "preview": G.preview_segments(out),
