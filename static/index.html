@@ -405,6 +405,10 @@ $('#sliceBtn').onclick = async () => {
       showPaths(r.preview, bedW0(), bedW0());
       busy(b, false); return;
     }
+    h += `<div style="font-size:12px;color:var(--muted);margin-top:8px">Datei: ${esc(r.filename || '')}</div>
+      <div class="btnrow"><button class="btn2 pri" id="handoffBtn">☁ In Cloud hochladen</button><a class="btn2" href="${r.download}">Herunterladen</a></div>
+      <div id="handoffRes"></div>
+      <div class="send" id="send"></div>`;
     $('#res').innerHTML = h;
     $('#handoffBtn').onclick = handoff;
     renderSend();
