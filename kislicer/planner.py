@@ -83,6 +83,9 @@ def _context(goal, printer, filament_label, base_process, analysis) -> dict:
         "ziel_des_nutzers": goal,
         "drucker": {k: printer[k] for k in ("name", "kinematik", "bed", "max_z_speed")},
         "max_kegelwinkel_grad": round(G.max_cone_angle(printer["head_profile"]), 1),
+        "hinweis_kegel": ("Konisches Slicing lohnt sich erst ab etwa 10 Grad Kegelwinkel. Liegt "
+                          "max_kegelwinkel_grad darunter, kein conical waehlen, sondern Ueberhaenge "
+                          "mit Support oder Ueberhang-Einstellungen loesen und das in explanation erklaeren."),
         "filament": filament_label,
         "profil_standardwerte": {k: base_process.get(k) for k in keys},
         "geometrie": analysis,
@@ -208,7 +211,11 @@ def plan_fallback(goal: str, analysis: dict, printer: dict) -> dict:
         plan.update(enable_support=False, extra_perimeters_on_overhangs=True, overhang_reverse=True)
         steep_out = analysis["steile_ueberhaenge_nach_aussen_mm2"]
         steep_in = analysis["steile_ueberhaenge_nach_innen_mm2"]
-        if steep_out + steep_in > 50:
+        max_cone = G.max_cone_angle(printer["head_profile"])
+        if steep_out + steep_in > 50 and max_cone < 10:
+            why.append(f"Steile Überhänge: der Druckkopf erlaubt nur {max_cone:.0f}° Kegel, "
+                       "das bringt zu wenig. Besser Support einschalten.")
+        elif steep_out + steep_in > 50:
             plan.update(nonplanar_mode="conical", cone_angle=math.floor(G.max_cone_angle(printer["head_profile"]) * 2) / 2,
                         cone_direction="outward" if steep_out >= steep_in else "inward")
             why.append("Steile Überhänge: konisches Slicing statt Support.")

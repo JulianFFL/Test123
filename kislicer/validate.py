@@ -134,7 +134,8 @@ def _p95(vals):
 
 
 def validate(orig_lines, out_lines, machine: dict, printer_cfg: dict, mode: str,
-             collisions: tuple | None = None, head_measured: bool = True) -> dict:
+             collisions: tuple | None = None, head_measured: bool = True,
+             head_source: str | None = None) -> dict:
     zmax_speed = float(printer_cfg.get("max_z_speed", 10))
     a = Trace(orig_lines, zmax_speed)
     b = Trace(out_lines, zmax_speed)
@@ -227,9 +228,14 @@ def validate(orig_lines, out_lines, machine: dict, printer_cfg: dict, mode: str,
         add("Kollision Druckkopf", "ok" if not hits else "fail",
             "keine Kollision mit dem Druckkopf-Profil" if not hits else f"{hits} mögliche Kollisionen (bis {worst:.2f} mm)")
 
-        if mode == "conical" and not head_measured:
+        if head_source is None:
+            head_source = "gemessen" if head_measured else "schaetzung"
+        if mode == "conical" and head_source == "schaetzung":
             add("Druckkopf-Maße", "warn", "Druckkopf noch nicht vermessen, Kollisionsprüfung nutzt Schätzwerte "
                 "(README: „Druckkopf vermessen“). Beim ersten Druck danebenstehen.")
+        elif mode == "conical" and head_source == "foto":
+            add("Druckkopf-Maße", "warn", "Druckkopf-Maße nur aus Fotos abgelesen (±1 mm), vorsichtig angesetzt. "
+                "Beim ersten Druck danebenstehen.")
 
     safe = all(c["level"] != "fail" for c in checks)
     return {"safe": safe, "checks": checks, "time_s": round(b.time_s), "time": _fmt_time(b.time_s),

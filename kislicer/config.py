@@ -26,7 +26,14 @@ DEFAULTS = {
     "printers": {
         "kobra_s1": {
             "name": "Anycubic Kobra S1",
-            "head_profile": [[1.5, 1.0], [8.0, 4.0], [22.0, 7.0]],
+            # Aus 5 Fotos vom 08.12.2026 abgelesen (Messschieber daneben, Genauigkeit ca. +-0,8 mm):
+            # Kopf 46 mm breit. Graue Heizblock-Socke 12 mm breit, Unterkante ca. 1,5 mm ueber der
+            # Duesenspitze. Zwei orange Luefter-Fuesse 8-16 mm neben der Duese, Unterkante nur
+            # 0,3-1,9 mm ueber der Duesenspitze (je nach Fotowinkel) -> vorsichtig 0,8 mm.
+            # Gehaeuse-Unterkante ca. 3 mm ueber der Duese bis 23 mm Radius.
+            "head_profile": [[1.5, 1.0], [4.0, 1.5], [6.0, 1.5], [8.0, 0.8], [10.0, 0.8], [12.0, 0.8],
+                             [14.0, 0.8], [16.0, 0.8], [18.0, 2.5], [20.0, 3.0], [23.0, 3.0]],
+            "head_source": "foto",
             "max_z_speed": 15,
             "bed": [250, 250, 250],
             "kinematik": "CoreXY, geschlossen, Klipper-Firmware",
@@ -34,6 +41,7 @@ DEFAULTS = {
         "kobra3_v2": {
             "name": "Anycubic Kobra 3 V2",
             "head_profile": [[1.5, 1.0], [8.0, 4.0], [22.0, 7.0]],
+            "head_source": "schaetzung",
             "max_z_speed": 10,
             "bed": [255, 255, 260],
             "kinematik": "Bettschubser (Y-Bett), offen, Klipper-Firmware",

@@ -45,7 +45,7 @@ F.S["user_token"] = "NEU"  # Server lehnt alten Token ab -> echte Uebertragung s
 A.TOKEN_FILE.write_text(json.dumps({"token": "WEBTOKEN_ALT"}))
 r = c.post(f"/api/jobs/{job}/send", json={"printer_id": 111, "bed_clear": True, "ace_slot": 0}).json(); print("send with broken cloud:", r["ok"], "| fallback:", r["fallback"]["name"])
 F.S["user_token"] = "USER123"
-print("live:", c.get("/api/cloud/printer/111/job").json()["job"])
+_lv = c.get("/api/cloud/printer/111/job").json(); print("live:", _lv.get("job", _lv))
 # Web-Token-Modus
 r = c.post("/api/cloud/token", json={"token": "WEBTOKEN42"}).json(); print("connect web:", r)
 print("bad token:", c.post("/api/cloud/token", json={"token": "falsch"}).json())

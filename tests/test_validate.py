@@ -11,7 +11,9 @@ from kislicer import gcode as G, slicer as S, analysis as A, validate as V, conf
 
 FX = Path(__file__).resolve().parent / "fixtures"
 machine = json.loads((FX / "machine_kobra_s1.json").read_text())
-pcfg = C.load()["printers"]["kobra_s1"]
+pcfg_real = C.load()["printers"]["kobra_s1"]
+# Die Pruefungslogik wird mit dem alten, grosszuegigen Schaetzprofil getestet (17 Grad passt da rein).
+pcfg = dict(pcfg_real, head_profile=[[1.5, 1.0], [8.0, 4.0], [22.0, 7.0]])
 orig = gzip.open(FX / "kelch_s1_orca.gcode.gz", "rt", encoding="utf-8").read().splitlines()
 mesh = S.place_on_bed(A.load_mesh(FX / "kelch.stl"), machine)
 center = mesh.bounds[:, :2].mean(axis=0)
@@ -30,6 +32,11 @@ def mutate(lines, fn):
     return [fn(l) for l in lines]
 
 r = run(good); print("korrekt:", r["safe"], fails(r)); assert r["safe"], fails(r)
+# Mit dem echten (fotografierten) S1-Kopf waeren 17 Grad zu steil: muss gesperrt werden.
+r_real = V.validate(orig, good, machine, pcfg_real, "conical", G.check_collisions(good, pcfg_real["head_profile"]),
+                    head_source="foto")
+print("17 Grad mit echtem S1-Kopf:", r_real["safe"], fails(r_real))
+assert not r_real["safe"] and "Kollision Druckkopf" in fails(r_real)
 started = [False]
 def after_start(fn):
     def w(l):

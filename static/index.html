@@ -336,7 +336,7 @@ function renderPlan(p) {
   }
   h += '</div>';
   for (const [k, label, t] of FIELDS) if (t === 'chk') h += `<label class="check"><input type="checkbox" data-k="${k}" ${p[k] ? 'checked' : ''}>${label}</label>`;
-  h += `<div style="font-size:11.5px;color:var(--muted);margin-top:8px">Max. sicherer Kegelwinkel laut Druckkopf-Profil: ${pr.max_cone_angle}°</div>`;
+  h += `<div style="font-size:11.5px;color:var(--muted);margin-top:8px">Max. sicherer Kegelwinkel laut Druckkopf-Profil: ${pr.max_cone_angle}°${pr.max_cone_angle < 10 ? ' – bei diesem Druckkopf lohnt sich konisches Slicing nicht (Lüfterdüsen zu nah an der Düse). Glatte Oberseiten funktionieren.' : ''}</div>`;
   $('#form').innerHTML = h;
   const sync = () => { const m = $('[data-k=nonplanar_mode]').value; ['cone_angle', 'cone_direction'].forEach(k => $(`[data-f=${k}]`).style.display = m === 'conical' ? '' : 'none'); };
   $('[data-k=nonplanar_mode]').onchange = sync; sync();

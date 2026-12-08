@@ -171,8 +171,10 @@ def slice_job(job: Path, mesh: trimesh.Trimesh, printer_key: str, filament_label
     from . import validate as V
     from .config import DEFAULTS
     default_head = DEFAULTS["printers"].get(printer_key, {}).get("head_profile")
-    check = V.validate(lines, out, machine, pcfg, mode, collisions,
-                       head_measured=pcfg.get("head_profile") != default_head)
+    head_source = pcfg.get("head_source", "schaetzung")
+    if pcfg.get("head_profile") != default_head:
+        head_source = "gemessen"   # vom Nutzer selbst eingetragen
+    check = V.validate(lines, out, machine, pcfg, mode, collisions, head_source=head_source)
     result["validation"] = check
     (job / "validation.json").write_text(json.dumps(check, ensure_ascii=False, indent=1), encoding="utf-8")
     final = job / "result.gcode"
