@@ -29,6 +29,12 @@ function Run([string]$exe, [string[]]$argv) {
     $ErrorActionPreference = $old
     return $code
 }
+function Stop-KISlicer {
+    $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and $_.Path.StartsWith($Inst, [StringComparison]::OrdinalIgnoreCase) } catch { $false } })
+    foreach ($pr in $procs) { try { Stop-Process -Id $pr.Id -Force -ErrorAction SilentlyContinue } catch {} }
+    if ($procs.Count) { Start-Sleep 2 }
+}
 function HasWinget { [bool](Get-Command winget -ErrorAction SilentlyContinue) }
 
 function Find-Python {
@@ -77,8 +83,9 @@ try {
     Write-Host '  -------------------'
     Info "Ziel: $Inst"
 
-    # laufende Instanz beenden
+    # laufende Instanz beenden (erst freundlich, dann hart: alle Python-Prozesse aus dem KI-Slicer-Ordner)
     try { Invoke-WebRequest -UseBasicParsing -Method Post -TimeoutSec 2 'http://localhost:8765/api/shutdown' | Out-Null; Start-Sleep 2 } catch {}
+    Stop-KISlicer
 
     # ---------------------------------------------------------------- Python
     Step 'Python pruefen'
@@ -121,8 +128,20 @@ try {
     Expand-Archive -Path $zip -DestinationPath $tmp -Force
     $src = Get-ChildItem $tmp | Select-Object -First 1
     New-Item -ItemType Directory -Force -Path $Inst, $Data | Out-Null
-    if (Test-Path $AppDir) { Remove-Item $AppDir -Recurse -Force }
-    Copy-Item $src.FullName $AppDir -Recurse
+    $replaced = $false
+    if (Test-Path $AppDir) {
+        for ($try = 0; $try -lt 3 -and -not $replaced; $try++) {
+            try { Remove-Item $AppDir -Recurse -Force -ErrorAction Stop; $replaced = $true }
+            catch { Stop-KISlicer; Start-Sleep 2 }
+        }
+    } else { $replaced = $true }
+    if ($replaced) {
+        Copy-Item $src.FullName $AppDir -Recurse
+    } else {
+        # Ordner ist noch in Benutzung (z.B. offenes Explorer-Fenster): Dateien einfach drueberkopieren
+        Warn 'Programmordner ist noch geoeffnet, Dateien werden ueberschrieben.'
+        Copy-Item (Join-Path $src.FullName '*') $AppDir -Recurse -Force
+    }
     Remove-Item $tmp -Recurse -Force; Remove-Item $zip -Force
     $ver = (Get-Content (Join-Path $AppDir 'VERSION')).Trim()
     Ok "Version $ver"
