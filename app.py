@@ -68,13 +68,25 @@ def info():
         printers[k] = {"name": v["name"], "filaments": list(S.filaments(k).keys()),
                        "max_cone_angle": round(G.max_cone_angle(v["head_profile"]), 1)}
     return {"printers": printers, "orca": " ".join(S.find_orca(cfg) or []) or None,
-            "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")), "model": cfg["model"]}
+            "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")), "model": cfg["model"],
+            "claude_code": P.find_claude_code(), "ai_backend": _backend()}
+
+
+def _backend() -> str:
+    """Welche KI wird benutzt: claude_code, api oder rules."""
+    want = C.load_settings().get("ai_backend", "auto")
+    if want == "claude_code" or (want == "auto" and P.find_claude_code()):
+        return "claude_code" if P.find_claude_code() else ("api" if os.environ.get("ANTHROPIC_API_KEY") else "rules")
+    if want in ("api", "auto") and os.environ.get("ANTHROPIC_API_KEY"):
+        return "api"
+    return "rules"
 
 
 # --------------------------------------------------------------------------- Einstellungen
 class SettingsReq(BaseModel):
     anthropic_api_key: str | None = None
     orca_path: str | None = None
+    ai_backend: str | None = None
 
 
 @app.get("/api/settings")
@@ -84,7 +96,9 @@ def get_settings():
     orca = S.find_orca(cfg)
     return {"api_key_set": bool(k), "api_key_hint": (k[:10] + "…" + k[-4:]) if len(k) > 16 else "",
             "orca_path": s.get("orca_path", ""), "orca_found": " ".join(orca) if orca else None,
-            "data_dir": str(C.DATA), "output_dir": str(_output_dir())}
+            "data_dir": str(C.DATA), "output_dir": str(_output_dir()),
+            "ai_backend_setting": s.get("ai_backend", "auto"), "ai_backend": _backend(),
+            "claude_code": P.find_claude_code()}
 
 
 @app.post("/api/settings")
@@ -102,6 +116,10 @@ def set_settings(req: SettingsReq):
             if "401" in msg or "authentication" in msg.lower():
                 raise HTTPException(400, "Der Key wurde von Anthropic abgelehnt. Bitte nochmal kopieren.")
         C.save_settings(anthropic_api_key=k)
+    if req.ai_backend is not None:
+        if req.ai_backend not in ("auto", "claude_code", "api", "rules"):
+            raise HTTPException(400, "Unbekannte KI-Auswahl")
+        C.save_settings(ai_backend=req.ai_backend)
     if req.orca_path is not None:
         p = req.orca_path.strip().strip('"')
         if p and not Path(p).is_file():
@@ -109,6 +127,58 @@ def set_settings(req: SettingsReq):
         C.save_settings(orca_path=p)
     cfg = C.load()
     return get_settings()
+
+
+# --------------------------------------------------------------------------- Claude Code
+def _open_terminal(ps_command: str, title: str):
+    """Oeffnet ein sichtbares PowerShell-Fenster (nur Windows)."""
+    import platform
+    import subprocess
+    if platform.system() != "Windows":
+        raise HTTPException(400, "Nur unter Windows automatisch. Unter Linux im Terminal: " + ps_command)
+    subprocess.Popen(["cmd", "/c", "start", title, "powershell", "-NoExit", "-ExecutionPolicy", "Bypass",
+                      "-Command", ps_command])
+
+
+@app.post("/api/claude-code/install")
+def claude_code_install():
+    # offizieller Installer von Anthropic, danach direkt anmelden
+    _open_terminal("Write-Host 'Claude Code wird installiert ...'; irm https://claude.ai/install.ps1 | iex; "
+                   "$env:Path += ';' + $env:USERPROFILE + '\\.local\\bin'; "
+                   "Write-Host ''; Write-Host 'Jetzt anmelden: im Browser einloggen, danach dieses Fenster schliessen.'; claude",
+                   "Claude Code Installation")
+    return {"ok": True}
+
+
+@app.post("/api/claude-code/login")
+def claude_code_login():
+    exe = P.find_claude_code()
+    if not exe:
+        raise HTTPException(400, "Claude Code ist nicht installiert.")
+    _open_terminal(f"Write-Host 'Mit deinem Claude-Konto anmelden (Browser oeffnet sich). Danach Fenster schliessen.'; & '{exe}'",
+                   "Claude Code Anmeldung")
+    return {"ok": True}
+
+
+@app.post("/api/claude-code/test")
+def claude_code_test():
+    import subprocess
+    import tempfile
+    exe = P.find_claude_code()
+    if not exe:
+        raise HTTPException(400, "Claude Code ist nicht installiert.")
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "_KISLICER_KEY_FROM_SETTINGS")}
+    with tempfile.TemporaryDirectory() as cwd:
+        r = subprocess.run([exe, "-p", "Antworte nur mit: ok", "--output-format", "json", "--permission-mode", "dontAsk",
+                            "--model", "haiku"], input="", capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           cwd=cwd, env=env, timeout=120, creationflags=0x08000000 if os.name == "nt" else 0)
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        raise HTTPException(400, "Claude Code antwortet nicht: " + (r.stderr or r.stdout)[-300:])
+    if out.get("is_error"):
+        raise HTTPException(400, "Claude Code: " + str(out.get("result"))[:300] + " – bitte „Anmelden“ klicken.")
+    return {"ok": True, "answer": str(out.get("result"))[:50]}
 
 
 # --------------------------------------------------------------------------- Version / Update / Beenden
@@ -192,12 +262,20 @@ def plan(req: PlanReq):
     d = job_dir(req.job_id)
     ana = json.loads((d / "analysis.json").read_text(encoding="utf-8"))
     printer = cfg["printers"][req.printer]
+    backend = _backend()
     try:
-        p = P.plan_with_claude(req.goal, printer, req.filament, base_process(req.printer), ana, cfg["model"])
+        if backend == "claude_code":
+            p = P.plan_with_claude_code(req.goal, printer, req.filament, base_process(req.printer), ana,
+                                        cfg.get("claude_code_model", "sonnet"))
+        elif backend == "api":
+            p = P.plan_with_claude(req.goal, printer, req.filament, base_process(req.printer), ana, cfg["model"])
+        else:
+            p = P.plan_fallback(req.goal, ana, printer)
+            p["warnings"] = "Keine KI eingerichtet, es wurden einfache Regeln benutzt. In den Einstellungen (⚙) Claude Code verbinden."
     except Exception as e:
+        traceback.print_exc()
         p = P.plan_fallback(req.goal, ana, printer)
-        if os.environ.get("ANTHROPIC_API_KEY"):
-            p["warnings"] = f"Claude nicht erreichbar ({e}). Es wurden einfache Regeln benutzt."
+        p["warnings"] = f"{e} Es wurden einfache Regeln benutzt."
     (d / "plan.json").write_text(json.dumps(p, indent=1, ensure_ascii=False), encoding="utf-8")
     return p
 

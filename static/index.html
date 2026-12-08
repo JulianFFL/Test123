@@ -129,11 +129,23 @@
 <div class="modal" id="setModal"><div class="box">
   <h2>Einstellungen</h2>
   <div id="setState"></div>
-  <div class="step" style="margin-top:12px"><h2><b>1</b>Claude-API-Key</h2>
-    <div style="font-size:12.5px">Damit Claude die Einstellungen wählt. Key erstellen auf
-      <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color:var(--accent2)">console.anthropic.com</a> → „Create Key“, dann hier einfügen.</div>
-    <input id="keyIn" type="password" placeholder="sk-ant-…" style="margin-top:8px">
-    <button class="btn2 pri" id="keySave" style="width:100%;margin-top:8px">Key speichern</button></div>
+  <div class="step" style="margin-top:12px"><h2><b>1</b>KI für die Einstellungen</h2>
+    <div id="ccState" style="font-size:12.5px"></div>
+    <div class="btnrow" id="ccBtns" style="grid-template-columns:1fr 1fr 1fr">
+      <button class="btn2" id="ccInstall">Installieren</button>
+      <button class="btn2" id="ccLogin">Anmelden</button>
+      <button class="btn2" id="ccTest">Testen</button></div>
+    <label style="margin-top:10px">Welche KI benutzen?</label>
+    <select id="aiSel">
+      <option value="auto">Automatisch (Claude Code, sonst API-Key, sonst Regeln)</option>
+      <option value="claude_code">Claude Code – läuft über dein Claude-Abo</option>
+      <option value="api">API-Key – wird separat abgerechnet</option>
+      <option value="rules">Nur einfache Regeln (ohne KI)</option></select>
+    <details style="margin-top:10px"><summary style="cursor:pointer;font-size:12.5px;color:var(--muted)">API-Key (optional, kostet extra)</summary>
+      <div style="font-size:12.5px;margin-top:6px">Nur nötig, wenn du statt Claude Code die API nutzen willst. Key von
+        <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color:var(--accent2)">console.anthropic.com</a>.</div>
+      <input id="keyIn" type="password" placeholder="sk-ant-…" style="margin-top:8px">
+      <button class="btn2" id="keySave" style="width:100%;margin-top:8px">Key speichern</button></details></div>
   <div class="step"><h2><b>2</b>OrcaSlicer</h2>
     <div id="orcaState" style="font-size:12.5px"></div>
     <input id="orcaIn" placeholder="Nur nötig, wenn nicht gefunden: z.B. C:\Program Files\OrcaSlicer\orca-slicer.exe" style="margin-top:8px">
@@ -263,7 +275,7 @@ function fillFil() {
 $('#printer').onchange = fillFil; fillFil();
 function hints() {
   let s = '';
-  if (!info.api_key) s += '<div class="note warn" style="cursor:pointer" onclick="document.querySelector(\'#setBtn\').click()">Noch kein Claude-API-Key: es laufen nur einfache Regeln. <u>Jetzt eintragen</u></div>';
+  if (info.ai_backend === 'rules') s += '<div class="note warn" style="cursor:pointer" onclick="document.querySelector(\'#setBtn\').click()">Noch keine KI verbunden: es laufen nur einfache Regeln. <u>Claude Code verbinden</u></div>';
   if (!info.orca) s += '<div class="note err" style="cursor:pointer" onclick="document.querySelector(\'#setBtn\').click()">OrcaSlicer nicht gefunden. <u>Einstellungen öffnen</u></div>';
   $('#keyInfo').innerHTML = s;
 }
@@ -311,7 +323,8 @@ const FIELDS = [
 ];
 function renderPlan(p) {
   const pr = info.printers[$('#printer').value];
-  $('#why').innerHTML = `<div class="note">${esc(p.explanation)}${p._quelle === 'regeln' ? '' : ''}</div>` + (p.warnings ? `<div class="note warn">${esc(p.warnings)}</div>` : '');
+  const src = { 'claude-code': 'Claude Code', 'claude-api': 'Claude API', regeln: 'Regeln' }[p._quelle] || '';
+  $('#why').innerHTML = `<div class="note">${src ? `<b style="color:var(--accent2)">${src}:</b> ` : ''}${esc(p.explanation)}</div>` + (p.warnings ? `<div class="note warn">${esc(p.warnings)}</div>` : '');
   let h = '<div class="grid2">';
   for (const [k, label, t, o] of FIELDS) {
     if (t === 'chk') continue;
@@ -472,10 +485,15 @@ async function showSettings() {
   $('#setModal').classList.add('on');
   const s = await api('/api/settings');
   $('#setState').innerHTML = '';
+  $('#ccState').innerHTML = s.claude_code
+    ? `<span style="color:var(--accent)">✓ Claude Code gefunden.</span> Läuft über dein Claude-Abo (Pro/Max), keine Extrakosten. Einmal <b>Anmelden</b>, dann <b>Testen</b>.`
+    : `<span style="color:var(--warn)">Claude Code ist noch nicht installiert.</span> Klick auf <b>Installieren</b>: ein Fenster öffnet sich, danach meldest du dich im Browser mit deinem Claude-Konto an.`;
+  $('#ccLogin').disabled = $('#ccTest').disabled = !s.claude_code;
+  $('#aiSel').value = s.ai_backend_setting || 'auto';
   $('#keyIn').placeholder = s.api_key_set ? `gespeichert: ${s.api_key_hint || '••••'} (neu einfügen zum Ändern)` : 'sk-ant-…';
   $('#orcaState').innerHTML = s.orca_found ? `<span style="color:var(--accent)">✓ gefunden:</span> <code>${esc(s.orca_found)}</code>` : '<span style="color:var(--bad)">✗ nicht gefunden.</span> Installier OrcaSlicer oder gib den Pfad an.';
   $('#orcaIn').value = s.orca_path || '';
-  $('#dataDir').innerHTML = `Deine Daten: <code>${esc(s.data_dir)}</code><br>Fertige G-Codes: <code>${esc(s.output_dir)}</code>`;
+  $('#dataDir').innerHTML = `Aktive KI: <b>${{ claude_code: 'Claude Code (Abo)', api: 'API-Key', rules: 'nur Regeln' }[s.ai_backend]}</b><br>Deine Daten: <code>${esc(s.data_dir)}</code><br>Fertige G-Codes: <code>${esc(s.output_dir)}</code>`;
 }
 async function saveSetting(body, btn) {
   btn.dataset.label = btn.dataset.label || btn.textContent; busy(btn, true, 'Prüfe …');
@@ -486,11 +504,27 @@ async function saveSetting(body, btn) {
   } catch (e) { $('#setState').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
   busy(btn, false);
 }
+async function ccAction(path, btn, okText) {
+  btn.dataset.label = btn.dataset.label || btn.textContent; busy(btn, true, '…');
+  try {
+    const r = await api(path, { method: 'POST' });
+    $('#setState').innerHTML = `<div class="note">${okText}</div>`;
+  } catch (e) { $('#setState').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+  busy(btn, false);
+}
+$('#ccInstall').onclick = () => ccAction('/api/claude-code/install', $('#ccInstall'), 'Ein Fenster zur Installation ist offen. Danach im Browser anmelden, Fenster schließen und hier auf <b>Testen</b> klicken.');
+$('#ccLogin').onclick = () => ccAction('/api/claude-code/login', $('#ccLogin'), 'Ein Fenster ist offen: im Browser mit deinem Claude-Konto anmelden, dann das Fenster schließen und <b>Testen</b> klicken.');
+$('#ccTest').onclick = async () => { await ccAction('/api/claude-code/test', $('#ccTest'), '✓ Claude Code antwortet. Die KI-Einstellungen laufen jetzt über dein Abo.'); info = await api('/api/info'); hints(); };
+$('#aiSel').onchange = async () => {
+  try { await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ai_backend: $('#aiSel').value }) });
+    info = await api('/api/info'); hints(); await showSettings(); $('#setState').innerHTML = '<div class="note">Gespeichert.</div>'; }
+  catch (e) { $('#setState').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+};
 $('#setBtn').onclick = showSettings;
 $('#setClose').onclick = () => $('#setModal').classList.remove('on');
 $('#keySave').onclick = () => saveSetting({ anthropic_api_key: $('#keyIn').value }, $('#keySave'));
 $('#orcaSave').onclick = () => saveSetting({ orca_path: $('#orcaIn').value }, $('#orcaSave'));
-if (!info.api_key) showSettings();
+if (info.ai_backend === 'rules') showSettings();
 
 async function doUpdate() {
   $('#updBanner').style.display = 'block'; $('#updBanner').innerHTML = '<span class="spin"></span>Update wird installiert, der KI-Slicer startet gleich neu …';

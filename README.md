@@ -24,8 +24,10 @@ gedrucktes Material fahren würde.
    - Python 3.12 und OrcaSlicer, falls sie noch fehlen (über winget)
    - den KI-Slicer selbst in `%LOCALAPPDATA%\KI-Slicer`
    - das Desktop-Symbol **KI-Slicer**
-3. Der Browser öffnet sich. Beim ersten Start fragt der KI-Slicer nach deinem **Claude-API-Key**
-   (console.anthropic.com → „Create Key“). Einfügen, speichern, fertig.
+3. Der Browser öffnet sich mit den Einstellungen. Unter **KI für die Einstellungen** auf
+   **Installieren** klicken (falls Claude Code fehlt), im Browser mit deinem Claude-Konto anmelden,
+   dann **Testen**. Die KI-Einstellungen laufen damit über dein **Claude-Abo (Pro/Max)**, ohne Extrakosten.
+   Alternativ geht ein API-Key (separat abgerechnet) oder „nur Regeln“ ohne KI.
 
 Ab dann startest du alles nur noch über das Desktop-Symbol. Ein Konsolenfenster gibt es nicht.
 Zum Beenden klickst du unten links auf **Beenden**.

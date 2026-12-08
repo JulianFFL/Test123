@@ -74,13 +74,7 @@ Regeln:
 - Antworte ausschliesslich ueber das Werkzeug set_print_plan."""
 
 
-def plan_with_claude(goal: str, printer: dict, filament_label: str, base_process: dict,
-                     analysis: dict, model: str) -> dict:
-    import anthropic
-
-    key = os.environ.get("ANTHROPIC_API_KEY")
-    if not key:
-        raise RuntimeError("Kein ANTHROPIC_API_KEY gesetzt (Datei .env im Projektordner).")
+def _context(goal, printer, filament_label, base_process, analysis) -> dict:
     keys = ["layer_height", "wall_loops", "top_shell_layers", "bottom_shell_layers", "sparse_infill_density",
             "sparse_infill_pattern", "outer_wall_speed", "inner_wall_speed", "sparse_infill_speed",
             "wall_generator", "seam_position", "ironing_type", "brim_type", "enable_support", "support_type",
@@ -93,6 +87,17 @@ def plan_with_claude(goal: str, printer: dict, filament_label: str, base_process
         "profil_standardwerte": {k: base_process.get(k) for k in keys},
         "geometrie": analysis,
     }
+    return ctx
+
+
+def plan_with_claude(goal: str, printer: dict, filament_label: str, base_process: dict,
+                     analysis: dict, model: str) -> dict:
+    import anthropic
+
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise RuntimeError("Kein API-Key hinterlegt.")
+    ctx = _context(goal, printer, filament_label, base_process, analysis)
     client = anthropic.Anthropic(api_key=key)
     msg = client.messages.create(
         model=model,
@@ -105,9 +110,75 @@ def plan_with_claude(goal: str, printer: dict, filament_label: str, base_process
     for block in msg.content:
         if block.type == "tool_use":
             plan = dict(block.input)
-            plan["_quelle"] = "claude"
+            plan["_quelle"] = "claude-api"
             return plan
     raise RuntimeError("Claude hat keinen Plan geliefert")
+
+
+# --------------------------------------------------------------------------- Claude Code (Abo)
+def find_claude_code() -> str | None:
+    """Sucht die Claude-Code-CLI (laeuft mit dem Pro/Max-Abo, wenn dort angemeldet)."""
+    import shutil
+    from pathlib import Path
+    p = shutil.which("claude")
+    if p:
+        return p
+    home = Path.home()
+    cands = [home / ".local" / "bin" / "claude.exe", home / ".local" / "bin" / "claude"]
+    if os.environ.get("APPDATA"):
+        cands.append(Path(os.environ["APPDATA"]) / "npm" / "claude.cmd")
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    return None
+
+
+def plan_with_claude_code(goal: str, printer: dict, filament_label: str, base_process: dict,
+                          analysis: dict, model: str = "sonnet", timeout: int = 240) -> dict:
+    import subprocess
+    import tempfile
+
+    exe = find_claude_code()
+    if not exe:
+        raise RuntimeError("Claude Code ist auf diesem PC nicht installiert.")
+    ctx = _context(goal, printer, filament_label, base_process, analysis)
+    prompt = (SYSTEM.replace("Antworte ausschliesslich ueber das Werkzeug set_print_plan.",
+                             "Antworte ausschliesslich mit dem geforderten JSON-Objekt.")
+              + "\n\nNutze keine Werkzeuge. Hier sind die Daten zum Druck:\n"
+              + json.dumps(ctx, ensure_ascii=False, indent=1))
+    schema = json.dumps(PLAN_TOOL["input_schema"], separators=(",", ":"))
+    args = [exe, "-p", "--output-format", "json", "--json-schema", schema,
+            "--permission-mode", "dontAsk", "--model", model]
+    env = dict(os.environ)
+    # Sonst wuerde Claude Code den API-Key statt des Abos benutzen
+    for k in ("ANTHROPIC_API_KEY", "_KISLICER_KEY_FROM_SETTINGS"):
+        env.pop(k, None)
+    flags = 0x08000000 if os.name == "nt" else 0          # kein Konsolenfenster
+    with tempfile.TemporaryDirectory() as cwd:             # leerer Ordner: keine fremden Projekt-Hooks
+        r = subprocess.run(args, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", cwd=cwd, env=env, timeout=timeout, creationflags=flags)
+    out = None
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        pass
+    if not isinstance(out, dict):
+        msg = (r.stderr or r.stdout or "").strip().splitlines()[-3:]
+        raise RuntimeError("Claude Code antwortet nicht: " + " ".join(msg)[:300])
+    if out.get("is_error") or out.get("subtype", "success") != "success":
+        res = str(out.get("result") or out.get("subtype"))
+        if any(w in res.lower() for w in ("login", "log in", "auth", "/login", "credential")):
+            raise RuntimeError("Claude Code ist nicht angemeldet. In den Einstellungen auf „Anmelden“ klicken.")
+        raise RuntimeError("Claude Code: " + res[:300])
+    plan = out.get("structured_output")
+    if not isinstance(plan, dict):
+        txt = str(out.get("result", ""))
+        a, b = txt.find("{"), txt.rfind("}")
+        if a < 0 or b <= a:
+            raise RuntimeError("Claude Code hat keinen Plan geliefert")
+        plan = json.loads(txt[a:b + 1])
+    plan["_quelle"] = "claude-code"
+    return plan
 
 
 def plan_fallback(goal: str, analysis: dict, printer: dict) -> dict:
