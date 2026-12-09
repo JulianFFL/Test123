@@ -54,7 +54,8 @@ def filaments(printer_key: str) -> dict:
     return json.loads((PROFILES / printer_key / "filaments.json").read_text(encoding="utf-8"))
 
 
-def write_profiles(job: Path, printer_key: str, filament_label: str, overrides: dict):
+def write_profiles(job: Path, printer_key: str, filament_label: str, overrides: dict,
+                   filament_overrides: dict | None = None):
     base = PROFILES / printer_key
     m = json.loads((base / "machine.json").read_text(encoding="utf-8"))
     p = json.loads((base / "process.json").read_text(encoding="utf-8"))
@@ -66,6 +67,8 @@ def write_profiles(job: Path, printer_key: str, filament_label: str, overrides: 
     f["slow_down_for_layer_cooling"] = ["1"]
     f["slow_down_min_speed"] = ["5"]
     f["fan_max_speed"] = ["100"]
+    for k, v in (filament_overrides or {}).items():      # Korrekturen aus der Pruefung
+        f[k] = v if isinstance(v, list) else [str(v)]
     p.update({k: v for k, v in overrides.items()})
     p["enable_arc_fitting"] = "0"     # keine G2/G3-Boegen, sonst klappt die Nachbearbeitung nicht
     p["spiral_mode"] = "0"
@@ -118,7 +121,9 @@ def slice_job(job: Path, mesh: trimesh.Trimesh, printer_key: str, filament_label
     if not cmd:
         raise RuntimeError("OrcaSlicer nicht gefunden. Pfad in config.json bei \"orca_path\" eintragen.")
     pcfg = cfg["printers"][printer_key]
-    paths, machine = write_profiles(job, printer_key, filament_label, overrides)
+    from . import quality as Q
+    _, fil_over, _ = Q.split_fix(plan.get("_fix") or {})
+    paths, machine = write_profiles(job, printer_key, filament_label, overrides, fil_over)
     mesh = place_on_bed(mesh, machine)
     mode = plan.get("nonplanar_mode", "none")
     first_h = float(overrides.get("initial_layer_print_height", 0.2) or 0.2)
@@ -190,6 +195,13 @@ def slice_job(job: Path, mesh: trimesh.Trimesh, printer_key: str, filament_label
         head_source = "gemessen"   # vom Nutzer selbst eingetragen
     check = V.validate(lines, out, machine, pcfg, mode, collisions, head_source=head_source)
     result["validation"] = check
+    try:
+        filj = json.loads(paths["filament"].read_text(encoding="utf-8"))
+        qm = Q.metrics(out, filj, float(pcfg.get("max_z_speed", 10)))
+        ftype = (filj.get("filament_type") or [""])[0] if isinstance(filj.get("filament_type"), list) else str(filj.get("filament_type", ""))
+        result["quality"] = {"metrics": qm, "findings": Q.findings(qm, ftype, filj), "filament_type": ftype}
+    except Exception as e:                       # Pruefung darf das Slicen nie verhindern
+        result["quality"] = {"metrics": {}, "findings": [], "error": str(e)}
     (job / "validation.json").write_text(json.dumps(check, ensure_ascii=False, indent=1), encoding="utf-8")
     final = job / "result.gcode"
     blocked = job / "result_gesperrt.gcode"

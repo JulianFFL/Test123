@@ -15,6 +15,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
+from kislicer import quality as Q
 from kislicer import analysis as A
 from kislicer import config as C
 from kislicer import gcode as G
@@ -310,16 +311,118 @@ class SliceReq(BaseModel):
     printer: str
     filament: str
     plan: dict
+    goal: str = ""
+    review: bool = True
+
+
+def _current_value(d: Path, key: str):
+    for name in ("process.json", "filament.json"):
+        j = _read(d, name)
+        if key in j:
+            v = j[key]
+            return v[0] if isinstance(v, list) and v else v
+    return None
+
+
+def _same(a, b) -> bool:
+    if a is None:
+        return False
+    if isinstance(b, bool):
+        return str(a).strip() in ("1", "true", "True") if b else str(a).strip() in ("0", "false", "False", "")
+    try:
+        return abs(float(str(a).rstrip("%")) - float(b)) < 1e-6
+    except (TypeError, ValueError):
+        return str(a) == str(b)
+
+
+def _review(d: Path, req: SliceReq, res: dict, plan: dict) -> dict:
+    """Prueft den fertigen G-Code (KI, sonst Regeln) und liefert Befunde + Korrektur."""
+    q = res.get("quality") or {}
+    rule_f = q.get("findings", [])
+    backend = _backend()
+    printer = C.load()["printers"][req.printer]
+    rv = {"quelle": "regeln", "probleme": [], "fix": {}, "zusammenfassung": ""}
+    if backend != "rules":
+        ctx = {
+            "wunsch_des_nutzers": req.goal or "(nicht angegeben)",
+            "drucker": printer["name"],
+            "max_kegelwinkel_grad": round(G.max_cone_angle(printer["head_profile"]), 1),
+            "filament": req.filament,
+            "plan": {k: v for k, v in plan.items() if not k.startswith("_") and k not in ("explanation",)},
+            "bisherige_korrekturen": plan.get("_fix", {}),
+            "geometrie": _read(d, "analysis.json"),
+            "sicherheitspruefung": {"sicher": res.get("safe"),
+                                    "auffaellig": [c for c in (res.get("validation") or {}).get("checks", [])
+                                                   if c.get("level") != "ok"]},
+            "kennzahlen_gcode": q.get("metrics", {}),
+            "regel_befunde": [{k: f[k] for k in ("titel", "schwere", "text", "fix")} for f in rule_f],
+            "aktuelle_filament_werte": {k: _current_value(d, k) for k in
+                                        ("filament_retraction_length", "filament_z_hop", "filament_wipe",
+                                         "nozzle_temperature", "slow_down_min_speed", "slow_down_layer_time",
+                                         "fan_max_speed")},
+        }
+        try:
+            ai = P.review_with_ai(backend, ctx, cfg.get("model") or C.DEFAULTS["model"])
+            rv = {"quelle": ai.get("_quelle", backend), "probleme": ai.get("probleme", []),
+                  "fix": ai.get("fix", {}) if ai.get("neu_slicen", True) else {},
+                  "zusammenfassung": ai.get("zusammenfassung", "")}
+        except Exception as e:
+            rv["hinweis"] = f"KI-Prüfung nicht möglich ({str(e)[:120]}), einfache Regeln benutzt."
+            backend = "rules"
+    if backend == "rules":
+        rv["probleme"] = [{"titel": f["titel"], "schwere": f["schwere"], "erklaerung": f["text"]} for f in rule_f]
+        rv["fix"] = Q.merge_rule_fixes(rule_f)
+        if not rule_f:
+            rv["zusammenfassung"] = "Keine Auffälligkeiten gefunden."
+    fil = _read(d, "filament.json")
+    fix = Q.clean_fix(rv["fix"], fil)
+    # was schon so eingestellt ist, braucht kein neues Slicen
+    fix = {k: v for k, v in fix.items()
+           if not (k == "nonplanar_mode" and plan.get("nonplanar_mode", "none") == v)
+           and not (k != "nonplanar_mode" and _same(_current_value(d, k), v))}
+    rv["fix"] = fix
+    return rv
 
 
 @app.post("/api/slice")
 def do_slice(req: SliceReq):
     d = job_dir(req.job_id)
     mesh = A.load_mesh(d / "model_in.stl")
-    (d / "plan.json").write_text(json.dumps(req.plan, indent=1, ensure_ascii=False), encoding="utf-8")
+    plan = dict(req.plan)
     t0 = time.time()
+
+    def run(pl):
+        (d / "plan.json").write_text(json.dumps(pl, indent=1, ensure_ascii=False), encoding="utf-8")
+        return S.slice_job(d, mesh, req.printer, req.filament, pl, P.plan_to_overrides(pl), cfg)
+
     try:
-        res = S.slice_job(d, mesh, req.printer, req.filament, req.plan, P.plan_to_overrides(req.plan), cfg)
+        res = run(plan)
+        review = None
+        if req.review:
+            review = _review(d, req, res, plan)
+            if review["fix"]:
+                plan2 = dict(plan)
+                plan2["_fix"] = {**plan.get("_fix", {}), **{k: v for k, v in review["fix"].items()
+                                                            if k != "nonplanar_mode"}}
+                if "nonplanar_mode" in review["fix"]:
+                    plan2["nonplanar_mode"] = review["fix"]["nonplanar_mode"]
+                res2 = run(plan2)
+                if res2.get("safe") or not res.get("safe"):
+                    review["behoben"] = Q.describe_fix(review["fix"])
+                    before = {f["id"] for f in (res.get("quality") or {}).get("findings", [])}
+                    after = (res2.get("quality") or {}).get("findings", [])
+                    review["nachher"] = [{"titel": f["titel"], "schwere": f["schwere"], "erklaerung": f["text"]}
+                                         for f in after if f["schwere"] != "info"]
+                    review["vorher_ids"] = sorted(before)
+                    res, plan = res2, plan2
+                else:
+                    review["verworfen"] = "Die Korrektur hätte die Sicherheitsprüfung nicht bestanden, " \
+                                          "deshalb bleibt es bei den ursprünglichen Einstellungen."
+                    review["fix"] = {}
+                    res = run(plan)
+            res["review"] = review
+            res["plan"] = plan
+            (d / "review.json").write_text(json.dumps(review, indent=1, ensure_ascii=False), encoding="utf-8")
     except Exception as e:
         traceback.print_exc()
         return JSONResponse({"error": str(e)}, status_code=500)

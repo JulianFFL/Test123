@@ -376,11 +376,16 @@ $('#planBtn').onclick = async () => {
 
 $('#sliceBtn').onclick = async () => {
   const b = $('#sliceBtn'); busy(b, true, 'Slicen läuft …');
-  $('#s4').classList.remove('disabled'); $('#res').innerHTML = '<span class="spin"></span>OrcaSlicer arbeitet, bei konischem Slicing kann das eine Minute dauern …';
+  $('#s4').classList.remove('disabled'); $('#res').innerHTML = '<span class="spin"></span>OrcaSlicer arbeitet, danach prüft die KI den G-Code auf Fehler und bessert bei Bedarf nach. Das kann 1–3 Minuten dauern …';
   try {
     const p = readPlan();
     const r = await api('/api/slice', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ job_id: job, printer: $('#printer').value, filament: $('#filament').value, plan: p }) });
+      body: JSON.stringify({ job_id: job, printer: $('#printer').value, filament: $('#filament').value, plan: p, goal: $('#goal').value }) });
+    if (r.plan) {
+      plan = { ...plan, _fix: r.plan._fix };
+      const np = $('[data-k=nonplanar_mode]');
+      if (np && r.plan.nonplanar_mode && np.value !== r.plan.nonplanar_mode) np.value = r.plan.nonplanar_mode;
+    }
     const st = r.stats || {};
     let h = `<div class="kv">
       <span>Modus</span><span>${{ none: 'normal', smooth_top: 'glatte Oberseiten', conical: 'konisch ' + (r.cone_angle ?? '') + '°' }[r.mode]}</span>
@@ -395,6 +400,7 @@ $('#sliceBtn').onclick = async () => {
     const icon = { ok: '<span style="color:var(--accent)">✓</span>', warn: '<span style="color:var(--warn)">!</span>', fail: '<span style="color:var(--bad)">✗</span>' };
     h += `<details ${v.safe ? '' : 'open'} style="margin-top:8px"><summary style="cursor:pointer;font-size:12.5px">${v.safe ? '🛡️ Sicherheitsprüfung bestanden' : '⛔ Sicherheitsprüfung NICHT bestanden'} (${nOk}/${v.checks.length})${v.time ? ' · geschätzte Druckzeit ' + esc(v.time) : ''}</summary>
       <div style="font-size:12px;margin-top:6px;display:grid;gap:3px">${v.checks.map(c => `<div>${icon[c.level]} <b>${esc(c.name)}</b>: ${esc(c.msg)}</div>`).join('')}</div></details>`;
+    if (r.review) h += reviewHtml(r.review);
     if (r.info) h += `<div class="note">ℹ️ ${esc(r.info)}</div>`;
     for (const w of r.warnings || []) h += `<div class="note warn">${esc(w)}</div>`;
     if (!v.safe) {
@@ -416,6 +422,26 @@ $('#sliceBtn').onclick = async () => {
   } catch (e) { $('#res').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
   busy(b, false);
 };
+
+function reviewHtml(rv) {
+  const src = { 'claude-code': 'Claude', 'claude-api': 'Claude', 'regeln': 'Regeln (ohne KI)' }[rv.quelle] || rv.quelle;
+  const ic = { info: 'ℹ️', warn: '⚠️', problem: '❌' };
+  const probs = rv.probleme || [];
+  const fixed = rv.behoben || [];
+  let cls = 'note', head;
+  if (fixed.length) head = `🔧 <b>Prüfung (${esc(src)}): Probleme gefunden und automatisch behoben</b>`;
+  else if (probs.some(p => p.schwere !== 'info')) { head = `⚠️ <b>Prüfung (${esc(src)}): Auffälligkeiten gefunden</b>`; cls = 'note warn'; }
+  else head = `✅ <b>Prüfung (${esc(src)}): keine Probleme</b>`;
+  let h = `<div class="${cls}">${head}${rv.zusammenfassung ? '<div style="margin-top:4px">' + esc(rv.zusammenfassung) + '</div>' : ''}`;
+  if (probs.length) h += `<div style="margin-top:6px;display:grid;gap:4px;font-size:12.5px">${probs.map(p => `<div>${ic[p.schwere] || '•'} <b>${esc(p.titel)}</b>: ${esc(p.erklaerung)}</div>`).join('')}</div>`;
+  if (fixed.length) h += `<div style="margin-top:6px;font-size:12.5px"><b>Geändert und neu geslict:</b> ${fixed.map(esc).join(' · ')}</div>`;
+  if (rv.nachher && fixed.length) h += rv.nachher.length
+    ? `<div style="margin-top:4px;font-size:12px;color:var(--warn)">Danach noch offen: ${rv.nachher.map(p => esc(p.titel)).join(', ')}</div>`
+    : `<div style="margin-top:4px;font-size:12px;color:var(--accent)">Nachkontrolle: alles in Ordnung.</div>`;
+  if (rv.verworfen) h += `<div style="margin-top:4px;font-size:12px">${esc(rv.verworfen)}</div>`;
+  if (rv.hinweis) h += `<div style="margin-top:4px;font-size:12px;color:var(--muted)">${esc(rv.hinweis)}</div>`;
+  return h + '</div>';
+}
 
 function bedW0() { return $('#printer').value === 'kobra3_v2' ? 255 : 250; }
 // ---------------------------------------------------------------- Cloud

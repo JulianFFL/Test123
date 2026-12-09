@@ -139,21 +139,15 @@ def find_claude_code() -> str | None:
     return None
 
 
-def plan_with_claude_code(goal: str, printer: dict, filament_label: str, base_process: dict,
-                          analysis: dict, model: str = "sonnet", timeout: int = 240) -> dict:
+def ask_claude_code(prompt: str, schema: dict, model: str = "sonnet", timeout: int = 240) -> dict:
+    """Fragt Claude Code (Abo) und erzwingt ein JSON-Objekt nach Schema."""
     import subprocess
     import tempfile
 
     exe = find_claude_code()
     if not exe:
         raise RuntimeError("Claude Code ist auf diesem PC nicht installiert.")
-    ctx = _context(goal, printer, filament_label, base_process, analysis)
-    prompt = (SYSTEM.replace("Antworte ausschliesslich ueber das Werkzeug set_print_plan.",
-                             "Antworte ausschliesslich mit dem geforderten JSON-Objekt.")
-              + "\n\nNutze keine Werkzeuge. Hier sind die Daten zum Druck:\n"
-              + json.dumps(ctx, ensure_ascii=False, indent=1))
-    schema = json.dumps(PLAN_TOOL["input_schema"], separators=(",", ":"))
-    args = [exe, "-p", "--output-format", "json", "--json-schema", schema,
+    args = [exe, "-p", "--output-format", "json", "--json-schema", json.dumps(schema, separators=(",", ":")),
             "--permission-mode", "dontAsk", "--model", model]
     env = dict(os.environ)
     # Sonst wuerde Claude Code den API-Key statt des Abos benutzen
@@ -176,15 +170,107 @@ def plan_with_claude_code(goal: str, printer: dict, filament_label: str, base_pr
         if any(w in res.lower() for w in ("login", "log in", "auth", "/login", "credential")):
             raise RuntimeError("Claude Code ist nicht angemeldet. In den Einstellungen auf „Anmelden“ klicken.")
         raise RuntimeError("Claude Code: " + res[:300])
-    plan = out.get("structured_output")
-    if not isinstance(plan, dict):
+    data = out.get("structured_output")
+    if not isinstance(data, dict):
         txt = str(out.get("result", ""))
         a, b = txt.find("{"), txt.rfind("}")
         if a < 0 or b <= a:
-            raise RuntimeError("Claude Code hat keinen Plan geliefert")
-        plan = json.loads(txt[a:b + 1])
+            raise RuntimeError("Claude Code hat kein Ergebnis geliefert")
+        data = json.loads(txt[a:b + 1])
+    return data
+
+
+def ask_claude_api(system: str, user: str, schema: dict, model: str, name: str = "antwort") -> dict:
+    import anthropic
+
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise RuntimeError("Kein API-Key hinterlegt.")
+    client = anthropic.Anthropic(api_key=key)
+    tool = {"name": name, "description": "Ergebnis zurueckgeben", "input_schema": schema}
+    msg = client.messages.create(model=model, max_tokens=2000, system=system, tools=[tool],
+                                 tool_choice={"type": "tool", "name": name},
+                                 messages=[{"role": "user", "content": user}])
+    for block in msg.content:
+        if block.type == "tool_use":
+            return dict(block.input)
+    raise RuntimeError("Claude hat kein Ergebnis geliefert")
+
+
+def plan_with_claude_code(goal: str, printer: dict, filament_label: str, base_process: dict,
+                          analysis: dict, model: str = "sonnet", timeout: int = 240) -> dict:
+    ctx = _context(goal, printer, filament_label, base_process, analysis)
+    prompt = (SYSTEM.replace("Antworte ausschliesslich ueber das Werkzeug set_print_plan.",
+                             "Antworte ausschliesslich mit dem geforderten JSON-Objekt.")
+              + "\n\nNutze keine Werkzeuge. Hier sind die Daten zum Druck:\n"
+              + json.dumps(ctx, ensure_ascii=False, indent=1))
+    plan = ask_claude_code(prompt, PLAN_TOOL["input_schema"], model, timeout)
     plan["_quelle"] = "claude-code"
     return plan
+
+
+# --------------------------------------------------------------------------- KI-Pruefung nach dem Slicen
+REVIEW_SYSTEM = """Du bist ein erfahrener FDM-3D-Druck-Experte und pruefst einen fertig
+geslicten G-Code, BEVOR er gedruckt wird. Du bekommst den Wunsch des Nutzers, den Plan,
+das Filament, die Ergebnisse der Sicherheitspruefung, Kennzahlen aus dem G-Code und
+Befunde einfacher Regeln.
+
+Deine Aufgabe: Probleme finden, die den Druck sichtbar verschlechtern oder scheitern
+lassen, und sie mit Einstellungen beheben. Typische Fehler, auf die du achten musst:
+- Pausen (G4) mitten im Druck oder viele Leerfahrten weg vom Teil und zurueck: Die heisse
+  Duese laeuft nach -> Faeden, Haarknaeuel, Pickel. Besonders PETG, TPU, ABS/ASA.
+  Echter Fall: 145 Pausen mit je 90 mm Fahrt weg vom Teil haben ein Haarknaeuel erzeugt.
+- Sehr viele Leerfahrten ueber 30 mm zwischen getrennten Inseln (z.B. mehrere Spitzen)
+  mit PETG: Rueckzug etwas erhoehen, Duese abwischen, Waende umfahren.
+- Kleine Schichten (Spitzen) deutlich unter der Mindest-Schichtzeit: Kunststoff wird nicht
+  kalt, Spitzen werden rau/verlaufen. Mindest-Tempo senken, Luefter hoch.
+- Oberseiten/Aussenwand fuer das Filament zu schnell.
+- Ueberhaenge ohne Support, die laut Plan problematisch sind.
+- Widersprueche zwischen Wunsch des Nutzers und Plan.
+
+Regeln:
+- Nur echte Probleme melden. Wenn alles passt: probleme leer, fix leer, neu_slicen false.
+- fix enthaelt NUR Einstellungen, die geaendert werden sollen, mit dem neuen Wert.
+- Keine riskanten Aenderungen: Temperatur hoechstens um 10-15 Grad, Rueckzug bei
+  Direktantrieb hoechstens ca. 2 mm.
+- Wenn ein Problem nicht ueber Einstellungen loesbar ist, melde es trotzdem und erklaere,
+  was der Nutzer tun kann (z.B. Filament trocknen, Teil drehen).
+- Alles auf Deutsch, locker und kurz, ohne Fachchinesisch."""
+
+
+def review_schema() -> dict:
+    from . import quality as Q
+    return {
+        "type": "object",
+        "properties": {
+            "zusammenfassung": {"type": "string", "description": "1-2 Saetze Fazit"},
+            "probleme": {"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "titel": {"type": "string"},
+                    "schwere": {"type": "string", "enum": ["info", "warn", "problem"]},
+                    "erklaerung": {"type": "string"},
+                },
+                "required": ["titel", "schwere", "erklaerung"],
+            }},
+            "fix": Q.fix_schema(),
+            "neu_slicen": {"type": "boolean"},
+        },
+        "required": ["zusammenfassung", "probleme", "fix", "neu_slicen"],
+    }
+
+
+def review_with_ai(backend: str, ctx: dict, model: str) -> dict:
+    data = json.dumps(ctx, ensure_ascii=False, indent=1)
+    if backend == "claude_code":
+        prompt = (REVIEW_SYSTEM + "\n\nAntworte ausschliesslich mit dem geforderten JSON-Objekt. "
+                  "Nutze keine Werkzeuge.\n\nDaten:\n" + data)
+        r = ask_claude_code(prompt, review_schema(), timeout=240)
+        r["_quelle"] = "claude-code"
+    else:
+        r = ask_claude_api(REVIEW_SYSTEM, data, review_schema(), model, "pruefung")
+        r["_quelle"] = "claude-api"
+    return r
 
 
 # Woerter, auf die die Regeln (ohne KI) reagieren
@@ -265,4 +351,8 @@ def plan_to_overrides(plan: dict) -> dict:
             o[k] = b(plan[k])
     if plan.get("nonplanar_mode") == "conical":
         o["enable_support"] = "0"
+    if plan.get("_fix"):
+        from . import quality as Q
+        pf, _, _ = Q.split_fix(plan["_fix"])
+        o.update(pf)
     return o
