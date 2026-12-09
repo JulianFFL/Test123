@@ -60,6 +60,12 @@ def write_profiles(job: Path, printer_key: str, filament_label: str, overrides: 
     p = json.loads((base / "process.json").read_text(encoding="utf-8"))
     f = json.loads((base / "filament" / filaments(printer_key)[filament_label]).read_text(encoding="utf-8"))
     m["use_relative_e_distances"] = "1"
+    # Kleine Schichten (Spitzen) selbst langsamer drucken statt wegzufahren und zu warten:
+    # OrcaSlicer bremst bis auf 5 mm/s ab, damit die Mindest-Schichtzeit erreicht wird,
+    # und gibt bei kurzen Schichten vollen Luefter. Keine Pausen -> keine Faeden.
+    f["slow_down_for_layer_cooling"] = ["1"]
+    f["slow_down_min_speed"] = ["5"]
+    f["fan_max_speed"] = ["100"]
     p.update({k: v for k, v in overrides.items()})
     p["enable_arc_fitting"] = "0"     # keine G2/G3-Boegen, sonst klappt die Nachbearbeitung nicht
     p["spiral_mode"] = "0"
@@ -164,24 +170,9 @@ def slice_job(job: Path, mesh: trimesh.Trimesh, printer_key: str, filament_label
         else:
             out, st = lines, G.Stats()
 
-    if mode != "conical":
-        try:
-            fil = json.loads((job / "filament.json").read_text(encoding="utf-8"))
-            v = fil.get("slow_down_layer_time", ["8"])
-            min_t = float(v[0] if isinstance(v, list) else v)
-        except Exception:
-            min_t = 8.0
-        area = [tuple(map(float, s.split("x"))) for s in machine.get("printable_area", ["0x0", "250x250"])]
-        bx = (min(a[0] for a in area), max(a[0] for a in area))
-        by = (min(a[1] for a in area), max(a[1] for a in area))
-        out, pauses = G.add_cooling_pauses(out, min_t, bx, by, float(pcfg.get("max_z_speed", 10)))
-        if pauses:
-            total = sum(p[1] for p in pauses)
-            result["cooling"] = {"schichten": len(pauses), "sekunden": round(total)}
-            result["info"] = ((result.get("info", "") + " ") if result.get("info") else "") + (
-                f"Kühlpausen: {len(pauses)} Schichten (z. B. Bergspitzen) waren schneller als {min_t:g} s. "
-                f"Dort fährt die Düse kurz neben das Teil und wartet, damit der Kunststoff abkühlt "
-                f"(zusammen ca. {total / 60:.1f} min).")
+    # Frueher: Kuehlpausen neben dem Teil (G.add_cooling_pauses). Abgeschaltet, weil PETG
+    # waehrend der Pause nachlaeuft und bei jeder Schicht einen Faden zieht (Druck vom 09.12.2026).
+    # Stattdessen bremst OrcaSlicer kleine Schichten selbst ab (siehe write_profiles).
 
     collisions = None
     if mode != "none":
